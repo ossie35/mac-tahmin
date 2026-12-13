@@ -25,11 +25,11 @@ LIGLER = {
     "PD": "La Liga",
     "SA": "Serie A",
     "BL1": "Bundesliga",
-    "FL1": "Ligue 1",
+    "CL": "Şampiyonlar Ligi",
 }
 
 
-BAYRAK = {"PL": "gb-eng", "PD": "es", "SA": "it", "BL1": "de", "FL1": "fr"}
+BAYRAK = {"PL": "gb-eng", "PD": "es", "SA": "it", "BL1": "de", "CL": "eu"}
 
 
 def poisson(k, ort):
@@ -418,6 +418,9 @@ SABLON = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>WinTips</title>
 <link rel="icon" href="logo.png">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#1b2a4a">
 <style>
 body { margin: 0; font-family: 'Segoe UI', Arial, sans-serif; background: #eef1f5; color: #1f2937; }
 header { padding: 40px 20px 30px; text-align: center; color: white; background: linear-gradient(135deg, #1b2a4a, #2b4a7a); }
@@ -513,6 +516,11 @@ function filtrele() {
     var goster = secim === "Tüm ligler" || kartlar[i].dataset.lig === secim;
     kartlar[i].style.display = goster ? "" : "none";
   }
+}
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", function () {
+    navigator.serviceWorker.register("sw.js");
+  });
 }
 </script>
 </body>
