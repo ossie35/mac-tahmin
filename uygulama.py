@@ -33,10 +33,15 @@ LIGLER = {
     "SA": "Serie A",
     "BL1": "Bundesliga",
     "CL": "Şampiyonlar Ligi",
+    "TR1": "Süper Lig",
 }
 
 
-BAYRAK = {"PL": "gb-eng", "PD": "es", "SA": "it", "BL1": "de", "CL": "eu"}
+BAYRAK = {"PL": "gb-eng", "PD": "es", "SA": "it", "BL1": "de", "CL": "eu", "TR1": "tr"}
+
+# Süper Lig football-data.org'un ücretsiz planında yok. ESPN'in açık API'si kullanılır (anahtar ve kredi gerekmez).
+ESPN_LIGLER = {"TR1": "tur.1"}
+ESPN_ADRES = "https://site.api.espn.com/apis"
 
 
 def poisson(k, ort):
@@ -62,10 +67,91 @@ def olasiliklar(ev_xg, dep_xg):
     return p1, px, p2, ust15, ust, kg
 
 
+def espn_istek(lig, tarihler):
+    # tarihler: "20261201" ya da "20261201-20261207". Başarısızsa None döner.
+    adres = f"{ESPN_ADRES}/site/v2/sports/soccer/{lig}/scoreboard"
+    try:
+        yanit = requests.get(adres, params={"dates": tarihler}, timeout=30)
+        if yanit.status_code != 200:
+            return None
+        return yanit.json().get("events", [])
+    except Exception:
+        return None
+
+
+def espn_maclar(kod):
+    # ESPN'den sezonun maçlarını football-data.org biçimine çevirir
+    lig = ESPN_LIGLER[kod]
+    bugun = datetime.now(ZoneInfo("UTC")).date()
+    yil = bugun.year if bugun.month >= 7 else bugun.year - 1
+    gun = datetime(yil, 8, 1).date()
+    son_gun = bugun + timedelta(days=60)
+    olaylar = {}
+    hatali = 0
+    while gun <= son_gun:
+        bitis = min(gun + timedelta(days=6), son_gun)
+        liste = espn_istek(lig, f"{gun:%Y%m%d}-{bitis:%Y%m%d}")
+        if liste is None:
+            # aralık çalışmadıysa gün gün dene
+            liste = []
+            g = gun
+            while g <= bitis:
+                gunluk = espn_istek(lig, f"{g:%Y%m%d}")
+                if gunluk is None:
+                    hatali += 1
+                else:
+                    liste += gunluk
+                g += timedelta(days=1)
+        for e in liste:
+            olaylar[e["id"]] = e
+        gun = bitis + timedelta(days=1)
+    print("ESPN toplam maç:", len(olaylar), "| hatalı istek:", hatali)
+    maclar = []
+    for e in olaylar.values():
+        try:
+            rek = e["competitions"][0]["competitors"]
+            ev = next(c for c in rek if c["homeAway"] == "home")
+            dep = next(c for c in rek if c["homeAway"] == "away")
+            durum = e["status"]["type"]
+            if durum.get("completed"):
+                d = "FINISHED"
+            elif durum.get("state") == "pre":
+                d = "TIMED"
+            else:
+                continue
+
+            def takim(c):
+                t = c["team"]
+                return {
+                    "name": t.get("displayName") or t.get("name"),
+                    "shortName": t.get("shortDisplayName") or t.get("displayName"),
+                    "crest": t.get("logo", ""),
+                }
+
+            skor_ev = int(ev["score"]) if d == "FINISHED" else None
+            skor_dep = int(dep["score"]) if d == "FINISHED" else None
+            maclar.append({
+                "id": 10**9 + int(e["id"]),
+                "status": d,
+                "utcDate": e["date"].replace("Z", "+00:00") if e["date"].endswith("Z") else e["date"],
+                "homeTeam": takim(ev),
+                "awayTeam": takim(dep),
+                "score": {"fullTime": {"home": skor_ev, "away": skor_dep}},
+            })
+        except Exception as hata:
+            print("ESPN maçı atlandı:", hata)
+    maclar.sort(key=lambda m: m["utcDate"])
+    return maclar
+
+
 def lig_maclari(kod):
-    adres = f"https://api.football-data.org/v4/competitions/{kod}/matches"
-    veri = requests.get(adres, headers={"X-Auth-Token": ANAHTAR}).json()
-    maclar = veri.get("matches", [])
+    if kod in ESPN_LIGLER:
+        veri = {}
+        maclar = espn_maclar(kod)
+    else:
+        adres = f"https://api.football-data.org/v4/competitions/{kod}/matches"
+        veri = requests.get(adres, headers={"X-Auth-Token": ANAHTAR}).json()
+        maclar = veri.get("matches", [])
     biten = [m for m in maclar if m["status"] == "FINISHED"]
     if not biten:
         print("Veri alınamadı:", kod, veri)
@@ -837,7 +923,49 @@ def kuponlari_yaz(gecmis):
 PUANLAR = {}
 
 
+def espn_puan_durumu(kod):
+    lig = ESPN_LIGLER[kod]
+    adres = f"{ESPN_ADRES}/v2/sports/soccer/{lig}/standings"
+    try:
+        veri = requests.get(adres, timeout=30).json()
+    except Exception as hata:
+        print("ESPN puan durumu alınamadı:", kod, hata)
+        return []
+    tablolar = []
+    for cocuk in veri.get("children", []):
+        satirlar = []
+        for i, g in enumerate(cocuk.get("standings", {}).get("entries", []), 1):
+            st = {x.get("name"): x.get("value") for x in g.get("stats", [])}
+            t = g["team"]
+            logolar = t.get("logos") or []
+            av = st.get("pointDifferential")
+            if av is None:
+                av = (st.get("pointsFor") or 0) - (st.get("pointsAgainst") or 0)
+            satirlar.append({
+                "position": int(st.get("rank") or i),
+                "team": {
+                    "name": t.get("displayName", ""),
+                    "shortName": t.get("shortDisplayName") or t.get("displayName", ""),
+                    "crest": logolar[0]["href"] if logolar else "",
+                },
+                "playedGames": int(st.get("gamesPlayed") or 0),
+                "won": int(st.get("wins") or 0),
+                "draw": int(st.get("ties") or 0),
+                "lost": int(st.get("losses") or 0),
+                "goalDifference": int(av),
+                "points": int(st.get("points") or 0),
+            })
+        satirlar.sort(key=lambda r: r["position"])
+        if satirlar:
+            tablolar.append({"type": "TOTAL", "table": satirlar})
+    if not tablolar:
+        print("ESPN puan durumu boş geldi:", kod)
+    return tablolar
+
+
 def puan_durumu(kod):
+    if kod in ESPN_LIGLER:
+        return espn_puan_durumu(kod)
     adres = f"https://api.football-data.org/v4/competitions/{kod}/standings"
     for deneme in range(2):
         try:
@@ -889,7 +1017,8 @@ for kod in LIGLER:
     tum += lig_maclari(kod)
     print(LIGLER[kod], "tamam")
 for kod in LIGLER:
-    time.sleep(7)  # ücretsiz anahtar dakikada 10 isteğe izin verir
+    if kod not in ESPN_LIGLER:
+        time.sleep(7)  # ücretsiz anahtar dakikada 10 isteğe izin verir
     PUANLAR[kod] = puan_durumu(kod)
     print(LIGLER[kod], "puan durumu tamam")
 puan_icerik = puan_html(PUANLAR)
