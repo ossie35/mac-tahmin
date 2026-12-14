@@ -1,0 +1,541 @@
+import json
+import math
+import os
+import requests
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+def anahtar_oku():
+    # GitHub'da gizli kasadan, bilgisayarında anahtar.txt dosyasından okunur
+    anahtar = os.environ.get("FOOTBALL_KEY")
+    if anahtar:
+        return anahtar.strip()
+    with open("anahtar.txt", encoding="utf-8") as f:
+        return f.read().strip()
+
+
+ANAHTAR = anahtar_oku()
+K = 20
+KARADAG = ZoneInfo("Europe/Podgorica")
+GECMIS_DOSYA = "kupon_gecmisi.json"
+SONUCLAR = {}
+
+LIGLER = {
+    "PL": "Premier Lig",
+    "PD": "La Liga",
+    "SA": "Serie A",
+    "BL1": "Bundesliga",
+    "CL": "Şampiyonlar Ligi",
+}
+
+
+BAYRAK = {"PL": "gb-eng", "PD": "es", "SA": "it", "BL1": "de", "CL": "eu"}
+
+
+def poisson(k, ort):
+    return math.exp(-ort) * ort**k / math.factorial(k)
+
+
+def olasiliklar(ev_xg, dep_xg):
+    p1 = px = p2 = ust = ust15 = 0
+    for e in range(11):
+        for d in range(11):
+            p = poisson(e, ev_xg) * poisson(d, dep_xg)
+            if e > d:
+                p1 += p
+            elif e == d:
+                px += p
+            else:
+                p2 += p
+            if e + d >= 3:
+                ust += p
+            if e + d >= 2:
+                ust15 += p
+    kg = (1 - math.exp(-ev_xg)) * (1 - math.exp(-dep_xg))
+    return p1, px, p2, ust15, ust, kg
+
+
+def lig_maclari(kod):
+    adres = f"https://api.football-data.org/v4/competitions/{kod}/matches"
+    veri = requests.get(adres, headers={"X-Auth-Token": ANAHTAR}).json()
+    maclar = veri.get("matches", [])
+    biten = [m for m in maclar if m["status"] == "FINISHED"]
+    if not biten:
+        print("Veri alınamadı:", kod, veri)
+        return []
+
+    for m in biten:
+        SONUCLAR[m["id"]] = (m["score"]["fullTime"]["home"], m["score"]["fullTime"]["away"])
+
+    ev_gol = sum(m["score"]["fullTime"]["home"] for m in biten)
+    dep_gol = sum(m["score"]["fullTime"]["away"] for m in biten)
+    ort_ev = ev_gol / len(biten)
+    ort_dep = dep_gol / len(biten)
+    ort_takim = (ort_ev + ort_dep) / 2
+
+    attik = {}
+    yedik = {}
+    oynadi = {}
+    for m in biten:
+        ev = m["homeTeam"]["name"]
+        dep = m["awayTeam"]["name"]
+        eg = m["score"]["fullTime"]["home"]
+        dg = m["score"]["fullTime"]["away"]
+        for takim, at, ye in [(ev, eg, dg), (dep, dg, eg)]:
+            attik[takim] = attik.get(takim, 0) + at
+            yedik[takim] = yedik.get(takim, 0) + ye
+            oynadi[takim] = oynadi.get(takim, 0) + 1
+
+    guc = {}
+    for t in oynadi:
+        h = (attik[t] + K * ort_takim) / (oynadi[t] + K) / ort_takim
+        s = (yedik[t] + K * ort_takim) / (oynadi[t] + K) / ort_takim
+        guc[t] = (h, s)
+
+    sonuc = []
+    gelecek = [m for m in maclar if m["status"] in ("TIMED", "SCHEDULED")][:10]
+    for m in gelecek:
+        ev = m["homeTeam"]["name"]
+        dep = m["awayTeam"]["name"]
+        if ev not in guc or dep not in guc:
+            continue
+        ev_xg = ort_ev * guc[ev][0] * guc[dep][1]
+        dep_xg = ort_dep * guc[dep][0] * guc[ev][1]
+        p1, px, p2, ust15, ust, kg = olasiliklar(ev_xg, dep_xg)
+        sonuc.append({
+            "id": m["id"],
+            "zaman": datetime.fromisoformat(m["utcDate"]).astimezone(KARADAG),
+            "lig": LIGLER[kod],
+            "bayrak": BAYRAK[kod],
+            "ev": m["homeTeam"],
+            "dep": m["awayTeam"],
+            "a": round(p1 * 100),
+            "b": round(px * 100),
+            "c": round(p2 * 100),
+            "ust15": round(ust15 * 100),
+            "ust": round(ust * 100),
+            "kg": round(kg * 100),
+            "ev_xg": ev_xg,
+            "dep_xg": dep_xg,
+        })
+    return sonuc
+
+
+def takim_blogu(takim):
+    ad = takim.get("shortName") or takim["name"]
+    return f"<div class='takim'><img src='{takim.get('crest', '')}' alt=''><div>{ad}</div></div>"
+
+
+def renkler(degerler):
+    sirali = sorted(range(len(degerler)), key=lambda i: -degerler[i])
+    palet = ["yesil", "sari", "kirmizi"] if len(degerler) == 3 else ["yesil", "kirmizi"]
+    sonuc = [None] * len(degerler)
+    for sira, i in enumerate(sirali):
+        sonuc[i] = palet[sira]
+    return sonuc
+
+
+GUNLER = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"]
+
+
+def gun_etiketi(z):
+    return z.strftime("%d.%m") + " " + GUNLER[z.weekday()]
+
+
+def sonuc_kutulari(a, b, c):
+    r = renkler([a, b, c])
+    html = "<div class='sonuc'>"
+    for etiket, y, renk in zip(["1", "X", "2"], [a, b, c], r):
+        html += f"<div class='sutun'><div class='etiket'>{etiket}</div><div class='kutu buyuk {renk}'>%{y}</div></div>"
+    return html + "</div>"
+
+
+def market_kutulari(liste):
+    html = "<div class='marketler'>"
+    for baslik, y in liste:
+        r = renkler([y, 100 - y])
+        html += f"<div class='sutun panel'><div class='etiket'>{baslik}</div>"
+        html += f"<div class='cift'><div class='kutu {r[0]}'>%{y}</div><div class='kutu {r[1]}'>%{100 - y}</div></div></div>"
+    return html + "</div>"
+
+
+def kart_yap(s):
+    saat = s["zaman"].strftime("%H:%M")
+    gun = gun_etiketi(s["zaman"])
+    bayrak = f"https://flagcdn.com/w40/{s['bayrak']}.png"
+    kart = f"<div class='kart' data-lig='{s['lig']}'>"
+    kart += f"<div class='ust'><span class='lig'><img src='{bayrak}' alt=''>{s['lig']}</span><span class='yildiz' onclick='yildiz(this)'>☆</span></div>"
+    kart += f"<div class='orta'>{takim_blogu(s['ev'])}<div class='saat'><span class='gun'>{gun}</span><b>{saat}</b><small>vs</small></div>{takim_blogu(s['dep'])}</div>"
+    kart += sonuc_kutulari(s["a"], s["b"], s["c"])
+    kart += market_kutulari([("1,5 ÜST", s["ust15"]), ("2,5 ÜST", s["ust"]), ("KG VAR", s["kg"])])
+    kart += "</div>\n"
+    return kart
+
+
+def en_iyi(s):
+    ms = max([("MS 1", s["a"]), ("MS X", s["b"]), ("MS 2", s["c"])], key=lambda x: x[1])
+    au = max(
+        [("1,5 Üst", s["ust15"]), ("1,5 Alt", 100 - s["ust15"]), ("2,5 Üst", s["ust"]), ("2,5 Alt", 100 - s["ust"])],
+        key=lambda x: x[1],
+    )
+    kg = max([("KG Var", s["kg"]), ("KG Yok", 100 - s["kg"])], key=lambda x: x[1])
+    return {"ms": ms, "au": au, "kg": kg}
+
+
+def kuponlari_kur(maclar):
+    bilgi = [en_iyi(m) for m in maclar]
+    kalan = list(range(len(maclar)))
+    kuponlar = []
+    for _ in range(3):
+        if len(kalan) < 3:
+            break
+        en_p, en = -1, None
+        for i in kalan:
+            for j in kalan:
+                if j == i:
+                    continue
+                for k in kalan:
+                    if k in (i, j):
+                        continue
+                    p = bilgi[i]["ms"][1] * bilgi[j]["au"][1] * bilgi[k]["kg"][1] / 10000
+                    if p > en_p:
+                        en_p, en = p, (i, j, k)
+        i, j, k = en
+        bacaklar = [(maclar[i], bilgi[i]["ms"]), (maclar[j], bilgi[j]["au"]), (maclar[k], bilgi[k]["kg"])]
+        bacaklar.sort(key=lambda b: b[0]["zaman"])
+        kuponlar.append((bacaklar, en_p))
+        kalan = [x for x in kalan if x not in en]
+    return kuponlar
+
+
+def ad(takim):
+    return takim.get("shortName") or takim["name"]
+
+
+def kutu_rengi(y):
+    if y >= 70:
+        return "yesil"
+    if y >= 50:
+        return "sari"
+    return "kirmizi"
+
+
+def bacak_tuttu(tahmin, eg, dg):
+    toplam = eg + dg
+    kurallar = {
+        "MS 1": eg > dg,
+        "MS X": eg == dg,
+        "MS 2": eg < dg,
+        "1,5 Üst": toplam >= 2,
+        "1,5 Alt": toplam <= 1,
+        "2,5 Üst": toplam >= 3,
+        "2,5 Alt": toplam <= 2,
+        "KG Var": eg > 0 and dg > 0,
+        "KG Yok": eg == 0 or dg == 0,
+    }
+    return kurallar[tahmin]
+
+
+def gecmis_oku():
+    try:
+        with open(GECMIS_DOSYA, encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {"parti": 0, "kuponlar": []}
+
+
+def gecmis_yaz(gecmis):
+    with open(GECMIS_DOSYA, "w", encoding="utf-8") as f:
+        json.dump(gecmis, f, ensure_ascii=False, indent=1)
+
+
+def sonuclari_isle(gecmis):
+    simdi = datetime.now(KARADAG)
+    for k in gecmis["kuponlar"]:
+        for b in k["bacaklar"]:
+            if b["sonuc"] is not None:
+                continue
+            if b["id"] in SONUCLAR:
+                eg, dg = SONUCLAR[b["id"]]
+                b["sonuc"] = bool(bacak_tuttu(b["tahmin"], eg, dg))
+                b["skor"] = f"{eg}-{dg}"
+            elif simdi - datetime.fromisoformat(b["zaman"]) > timedelta(days=10):
+                b["sonuc"] = "iptal"
+
+
+def kupon_durumu(k):
+    sonuclar = [b["sonuc"] for b in k["bacaklar"]]
+    if any(x is False for x in sonuclar):
+        return "tutmadi"
+    if any(x == "iptal" for x in sonuclar):
+        return "iptal"
+    if all(x is True for x in sonuclar):
+        return "tuttu"
+    return "bekliyor"
+
+
+def kupon_bitti(k):
+    return all(b["sonuc"] is not None for b in k["bacaklar"])
+
+
+def yeni_parti_gerekirse(gecmis, maclar):
+    kuponlar = gecmis["kuponlar"]
+    if kuponlar and not all(kupon_bitti(k) for k in kuponlar):
+        return
+    yeni = kuponlari_kur(maclar)
+    if not yeni:
+        return
+    gecmis["parti"] = gecmis.get("parti", 0) + 1
+    simdi = datetime.now(KARADAG).isoformat(timespec="minutes")
+    for no, (bacaklar, p) in enumerate(yeni, 1):
+        kuponlar.append({
+            "parti": gecmis["parti"],
+            "no": no,
+            "olusturma": simdi,
+            "toplam": round(p, 1),
+            "bacaklar": [
+                {
+                    "id": m["id"],
+                    "lig": m["lig"],
+                    "ev": ad(m["ev"]),
+                    "dep": ad(m["dep"]),
+                    "zaman": m["zaman"].isoformat(),
+                    "tahmin": t,
+                    "yuzde": y,
+                    "sonuc": None,
+                }
+                for m, (t, y) in bacaklar
+            ],
+        })
+
+
+DURUM_YAZI = {"bekliyor": "Bekliyor", "tuttu": "Tuttu", "tutmadi": "Tutmadı", "iptal": "İptal"}
+
+
+def bacak_ikon(sonuc):
+    if sonuc is True:
+        return "✅"
+    if sonuc is False:
+        return "❌"
+    if sonuc == "iptal":
+        return "➖"
+    return "⏳"
+
+
+def kupon_html(k):
+    durum = kupon_durumu(k)
+    html = f"<div class='kupon {durum}'><div class='kupon-baslik'>Kupon {k['no']}<span class='rozet {durum}'>{DURUM_YAZI[durum]}</span></div>"
+    for b in k["bacaklar"]:
+        z = datetime.fromisoformat(b["zaman"]).astimezone(KARADAG)
+        zaman = gun_etiketi(z) + " · " + z.strftime("%H:%M")
+        skor = f" · {b['skor']}" if b.get("skor") else ""
+        html += (
+            f"<div class='bacak'><div class='bilgi'><b>{b['ev']} - {b['dep']}</b><small>{zaman}{skor}</small></div>"
+            f"<div class='secim-kutu'><span class='tahmin'>{b['tahmin']}</span>"
+            f"<span class='kutu {kutu_rengi(b['yuzde'])}'>%{b['yuzde']}</span>"
+            f"<span class='ikon'>{bacak_ikon(b['sonuc'])}</span></div></div>"
+        )
+    html += f"<div class='kupon-toplam'>Tutma ihtimali <b>%{k['toplam']:.0f}</b></div></div>"
+    return html
+
+
+def tur(tahmin):
+    if tahmin.startswith("MS"):
+        return "Maç sonucu"
+    if tahmin.startswith("KG"):
+        return "Karşılıklı gol"
+    return "Alt / Üst"
+
+
+def performans_html(kuponlar):
+    durumlar = [kupon_durumu(k) for k in kuponlar]
+    tuttu = durumlar.count("tuttu")
+    tutmadi = durumlar.count("tutmadi")
+    bekliyor = durumlar.count("bekliyor")
+    karar = tuttu + tutmadi
+    oran = f"%{tuttu / karar * 100:.0f}" if karar else "-"
+    html = "<div class='performans'><h2>Performans</h2><div class='stat-izgara'>"
+    for sayi, etiket in [(len(kuponlar), "Toplam kupon"), (tuttu, "Tuttu"), (tutmadi, "Tutmadı"), (bekliyor, "Bekliyor"), (oran, "Tutma oranı")]:
+        html += f"<div class='stat'><b>{sayi}</b><span>{etiket}</span></div>"
+    html += "</div>"
+    if karar:
+        beklenen = sum(k["toplam"] for k, d in zip(kuponlar, durumlar) if d in ("tuttu", "tutmadi")) / karar
+        html += f"<p class='kupon-not'>Modelin kuponlar için ortalama beklentisi %{beklenen:.0f}, gerçekleşen {oran}.</p>"
+    istat = {}
+    for k in kuponlar:
+        for b in k["bacaklar"]:
+            if b["sonuc"] is True or b["sonuc"] is False:
+                v = istat.setdefault(tur(b["tahmin"]), [0, 0, 0])
+                v[0] += 1 if b["sonuc"] else 0
+                v[1] += 1
+                v[2] += b["yuzde"]
+    if istat:
+        html += "<table class='tablo'><tr><th>Tahmin türü</th><th>İsabet</th><th>Gerçekleşen</th><th>Model beklentisi</th></tr>"
+        for ad_, (h, t, sp) in istat.items():
+            html += f"<tr><td>{ad_}</td><td>{h}/{t}</td><td>%{h / t * 100:.0f}</td><td>%{sp / t:.0f}</td></tr>"
+        html += "</table>"
+    else:
+        html += "<p class='kupon-not'>Henüz sonuçlanan maç yok. Sonuçlar geldikçe burası otomatik dolacak.</p>"
+    return html + "</div>"
+
+
+def kuponlari_yaz(gecmis):
+    kuponlar = gecmis["kuponlar"]
+    if not kuponlar:
+        return ""
+    son = max(k["parti"] for k in kuponlar)
+    guncel = sorted([k for k in kuponlar if k["parti"] == son], key=lambda k: k["no"])
+    eski = sorted([k for k in kuponlar if k["parti"] != son], key=lambda k: (-k["parti"], k["no"]))[:30]
+    hazir = datetime.fromisoformat(guncel[0]["olusturma"]).strftime("%d.%m %H:%M")
+    html = f"<div class='kuponlar'><h2>Önerilen Kuponlar <small>hazırlanma: {hazir}</small></h2>"
+    html += "<div class='kupon-izgara'>" + "".join(kupon_html(k) for k in guncel) + "</div>"
+    html += "<p class='kupon-not'>Yaklaşan ilk 20 maçtan seçilir. Kupon 1 en yüksek ihtimallidir. Maçlar bitene kadar aynı kuponlar kalır, sonuçlar otomatik işlenir. Yüzdeler model tahminidir, kazanç garantisi vermez.</p></div>"
+    html += performans_html(kuponlar)
+    if eski:
+        html += "<div class='kuponlar'><details><summary>Geçmiş kuponlar</summary><div class='kupon-izgara'>"
+        html += "".join(kupon_html(k) for k in eski) + "</div></details></div>"
+    return html
+
+
+tum = []
+for kod in LIGLER:
+    tum += lig_maclari(kod)
+    print(LIGLER[kod], "tamam")
+tum.sort(key=lambda s: s["zaman"])
+
+kartlar = "".join(kart_yap(s) for s in tum)
+gecmis = gecmis_oku()
+sonuclari_isle(gecmis)
+yeni_parti_gerekirse(gecmis, tum[:20])
+gecmis_yaz(gecmis)
+kuponlar_html = kuponlari_yaz(gecmis)
+secenekler = "".join(f"<option>{ad}</option>" for ad in LIGLER.values())
+
+SABLON = """<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WinTips</title>
+<link rel="icon" href="logo.png">
+<style>
+body { margin: 0; font-family: 'Segoe UI', Arial, sans-serif; background: #0f172a; color: #e5e7eb; }
+header { padding: 40px 20px 30px; text-align: center; color: white; background: linear-gradient(135deg, #1b2a4a, #2b4a7a); }
+header .marka { display: flex; align-items: center; justify-content: center; gap: 14px; margin-bottom: 10px; }
+header .marka img { height: 76px; width: 76px; object-fit: contain; filter: drop-shadow(0 2px 8px rgba(0,0,0,0.4)); }
+header h1 { margin: 0; font-size: 42px; letter-spacing: 1px; }
+header h1 span { color: #f5c542; }
+header p { margin: 4px 0; color: #c9d6e8; }
+.filtre { max-width: 1100px; margin: 24px auto 0; padding: 0 20px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.kupon-buton { font-size: 16px; padding: 8px 14px; background: #2b4a7a; color: white; border: none; border-radius: 8px; cursor: pointer; }
+.kupon-buton:hover { background: #3b5f94; }
+.kupon-buton.acik { background: #f5c542; color: #1f2937; }
+#kupon-alani { display: none; }
+select { font-size: 16px; padding: 8px 12px; background: #1e293b; color: #e5e7eb; border: 1px solid #334155; border-radius: 8px; }
+.izgara { max-width: 1100px; margin: 20px auto 30px; padding: 0 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 18px; }
+.kart { background: #1e293b; border-radius: 18px; padding: 18px; box-shadow: 0 2px 10px rgba(0,0,0,0.4); }
+.ust { display: flex; justify-content: space-between; align-items: center; font-size: 15px; font-weight: 600; margin-bottom: 14px; }
+.lig img { width: 24px; height: 16px; object-fit: cover; border-radius: 2px; vertical-align: middle; margin-right: 8px; }
+.yildiz { cursor: pointer; font-size: 20px; color: #9ca3af; }
+.yildiz:hover { color: #f5c542; }
+.orta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
+.takim { flex: 1; text-align: center; font-weight: bold; font-size: 17px; }
+.takim img { width: 56px; height: 56px; object-fit: contain; display: block; margin: 0 auto 8px; }
+.saat { text-align: center; white-space: nowrap; }
+.saat .gun { display: block; font-size: 14px; color: #94a3b8; margin-bottom: 2px; }
+.saat b { font-size: 22px; }
+.saat small { display: block; font-size: 15px; color: #94a3b8; margin-top: 6px; }
+.sonuc, .marketler { display: flex; gap: 10px; }
+.sonuc { margin-bottom: 4px; }
+.marketler { margin-top: 14px; gap: 12px; }
+.sutun { flex: 1; }
+.etiket { text-align: center; color: #94a3b8; font-weight: 600; font-size: 14px; margin-bottom: 4px; }
+.panel { background: #273449; border-radius: 12px; padding: 8px 6px 6px; }
+.panel .etiket { font-size: 12px; color: #94a3b8; margin-bottom: 6px; }
+.kutu { text-align: center; color: white; font-weight: bold; border-radius: 10px; padding: 6px 0; font-size: 15px; }
+.kutu.buyuk { padding: 10px 0; font-size: 18px; }
+.cift { display: flex; gap: 4px; }
+.cift .kutu { flex: 1; }
+.yesil { background: #22b14c; }
+.sari { background: #ffc90e; color: #1f2937; }
+.kirmizi { background: #ed1c24; }
+.kuponlar { max-width: 1100px; margin: 24px auto 0; padding: 0 20px; }
+.kuponlar h2 { margin: 0 0 12px; font-size: 22px; }
+.kupon-izgara { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 18px; }
+.kupon { background: #1e293b; border-radius: 18px; padding: 18px; box-shadow: 0 2px 10px rgba(0,0,0,0.4); border-top: 5px solid #f5c542; }
+.kupon-baslik { font-weight: bold; font-size: 17px; margin-bottom: 8px; }
+.bacak { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid #334155; }
+.bilgi b { display: block; font-size: 15px; }
+.bilgi small { color: #94a3b8; font-size: 12px; }
+.secim-kutu { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.tahmin { font-weight: bold; font-size: 14px; }
+.kupon-toplam { margin-top: 14px; padding: 10px; border-radius: 12px; text-align: center; color: white; background: linear-gradient(135deg, #1b2a4a, #2b4a7a); }
+.kupon-toplam b { color: #f5c542; font-size: 20px; margin-left: 6px; }
+.kupon-not { color: #94a3b8; font-size: 12px; margin: 10px 0 0; }
+.kuponlar h2 small { font-size: 12px; font-weight: normal; color: #94a3b8; margin-left: 8px; }
+.kupon.tuttu { border-top-color: #22b14c; }
+.kupon.tutmadi { border-top-color: #ed1c24; }
+.rozet { float: right; font-size: 12px; padding: 3px 10px; border-radius: 10px; color: white; background: #9ca3af; }
+.rozet.tuttu { background: #22b14c; }
+.rozet.tutmadi { background: #ed1c24; }
+.ikon { font-size: 16px; }
+.performans { max-width: 1100px; margin: 24px auto 0; padding: 0 20px; }
+.performans h2 { margin: 0 0 12px; font-size: 22px; }
+.stat-izgara { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
+.stat { background: #1e293b; border-radius: 14px; padding: 14px; text-align: center; box-shadow: 0 2px 10px rgba(0,0,0,0.4); }
+.stat b { display: block; font-size: 26px; }
+.stat span { color: #94a3b8; font-size: 13px; }
+.tablo { width: 100%; margin-top: 14px; background: #1e293b; border-radius: 14px; border-collapse: collapse; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,0.4); }
+.tablo th, .tablo td { padding: 10px 12px; text-align: center; border-bottom: 1px solid #334155; font-size: 14px; }
+.tablo th { background: #273449; color: #94a3b8; font-weight: 600; }
+details summary { cursor: pointer; font-weight: bold; margin: 18px 0 12px; }
+</style>
+</head>
+<body>
+<header>
+<div class="marka"><img src="logo.png" alt="WinTips"><h1>Win<span>Tips</span></h1></div>
+<p>Son güncelleme: ZAMAN</p>
+</header>
+<div class="filtre">
+<select id="lig" onchange="filtrele()">
+<option>Tüm ligler</option>
+SECENEKLER
+</select>
+KUPONBUTON
+</div>
+<div id="kupon-alani">
+KUPONLAR
+</div>
+<div class="izgara">
+KARTLAR
+</div>
+<script>
+function yildiz(el) {
+  el.textContent = el.textContent === '☆' ? '★' : '☆';
+}
+function kuponGoster() {
+  var alan = document.getElementById("kupon-alani");
+  var dugme = document.getElementById("kupon-dugme");
+  var acik = alan.style.display === "block";
+  alan.style.display = acik ? "none" : "block";
+  dugme.classList.toggle("acik", !acik);
+}
+function filtrele() {
+  var secim = document.getElementById("lig").value;
+  var kartlar = document.querySelectorAll(".kart");
+  for (var i = 0; i < kartlar.length; i++) {
+    var goster = secim === "Tüm ligler" || kartlar[i].dataset.lig === secim;
+    kartlar[i].style.display = goster ? "" : "none";
+  }
+}
+</script>
+</body>
+</html>"""
+
+zaman = datetime.now(KARADAG).strftime("%d.%m.%Y %H:%M")
+kupon_buton = "<button id='kupon-dugme' class='kupon-buton' onclick='kuponGoster()'>Önerilen Kuponlar</button>" if kuponlar_html else ""
+sayfa = SABLON.replace("KUPONBUTON", kupon_buton).replace("ZAMAN", zaman).replace("SECENEKLER", secenekler).replace("KUPONLAR", kuponlar_html).replace("KARTLAR", kartlar)
+
+with open("tahmin.html", "w", encoding="utf-8") as f:
+    f.write(sayfa)
+print("tahmin.html hazır")
