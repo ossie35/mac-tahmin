@@ -1,5 +1,5 @@
 {
- "parti": 1,
+ "parti": 2,
  "kuponlar": [
   {
    "parti": 1,
@@ -111,6 +111,123 @@
      "zaman": "2026-12-19T16:00:00+01:00",
      "tahmin": "MS 1",
      "yuzde": 56,
+     "sonuc": null
+    }
+   ]
+  },
+  {
+   "parti": 2,
+   "grup": "CL",
+   "no": 1,
+   "olusturma": "2026-12-14T11:51+01:00",
+   "toplam": 55.9,
+   "bacaklar": [
+    {
+     "id": 575321,
+     "lig": "Şampiyonlar Ligi",
+     "ev": "Lille",
+     "dep": "Sl. Bratislava",
+     "zaman": "2027-01-19T21:00:00+01:00",
+     "tahmin": "MS 1",
+     "yuzde": 84,
+     "sonuc": null
+    },
+    {
+     "id": 575285,
+     "lig": "Şampiyonlar Ligi",
+     "ev": "Inter",
+     "dep": "Liverpool",
+     "zaman": "2027-01-19T21:00:00+01:00",
+     "tahmin": "1,5 Üst",
+     "yuzde": 90,
+     "sonuc": null
+    },
+    {
+     "id": 575282,
+     "lig": "Şampiyonlar Ligi",
+     "ev": "Real Madrid",
+     "dep": "LASK",
+     "zaman": "2027-01-19T21:00:00+01:00",
+     "tahmin": "KG Var",
+     "yuzde": 74,
+     "sonuc": null
+    }
+   ]
+  },
+  {
+   "parti": 2,
+   "grup": "CL",
+   "no": 2,
+   "olusturma": "2026-12-14T11:51+01:00",
+   "toplam": 38.5,
+   "bacaklar": [
+    {
+     "id": 575318,
+     "lig": "Şampiyonlar Ligi",
+     "ev": "Galatasaray",
+     "dep": "Feyenoord",
+     "zaman": "2027-01-19T18:45:00+01:00",
+     "tahmin": "1,5 Üst",
+     "yuzde": 89,
+     "sonuc": null
+    },
+    {
+     "id": 575308,
+     "lig": "Şampiyonlar Ligi",
+     "ev": "Porto",
+     "dep": "Slavia Praha",
+     "zaman": "2027-01-19T21:00:00+01:00",
+     "tahmin": "MS 1",
+     "yuzde": 61,
+     "sonuc": null
+    },
+    {
+     "id": 575307,
+     "lig": "Şampiyonlar Ligi",
+     "ev": "PAE AEK",
+     "dep": "Roma",
+     "zaman": "2027-01-19T21:00:00+01:00",
+     "tahmin": "KG Var",
+     "yuzde": 71,
+     "sonuc": null
+    }
+   ]
+  },
+  {
+   "parti": 2,
+   "grup": "CL",
+   "no": 3,
+   "olusturma": "2026-12-14T11:51+01:00",
+   "toplam": 27.7,
+   "bacaklar": [
+    {
+     "id": 575292,
+     "lig": "Şampiyonlar Ligi",
+     "ev": "Bodø/Glimt",
+     "dep": "Atleti",
+     "zaman": "2027-01-19T18:45:00+01:00",
+     "tahmin": "MS 2",
+     "yuzde": 48,
+     "sonuc": null
+    },
+    {
+     "id": 575302,
+     "lig": "Şampiyonlar Ligi",
+     "ev": "Stuttgart",
+     "dep": "Club Brugge",
+     "zaman": "2027-01-19T21:00:00+01:00",
+     "tahmin": "1,5 Üst",
+     "yuzde": 86,
+     "sonuc": null
+    },
+    {
+     "id": 575303,
+     "lig": "Şampiyonlar Ligi",
+     "ev": "Aston Villa",
+     "dep": "Dortmund",
+     "zaman": "2027-01-19T21:00:00+01:00",
+     "tahmin": "KG Var",
+     "yuzde": 67,
      "sonuc": null
     }
    ]
