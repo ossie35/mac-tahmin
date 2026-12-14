@@ -25,5 +25,6 @@ jobs:
           git add tahmin.html
           git add kupon_gecmisi.json || true
           git add oranlar.json || true
+          git add piyasa.json || true
           git commit -m "Sayfa guncellendi" || echo "Degisiklik yok"
           git push
