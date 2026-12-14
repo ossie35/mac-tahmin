@@ -19,6 +19,9 @@ def anahtar_oku():
 
 ANAHTAR = anahtar_oku()
 K = 20
+KUPON_ADEDI = 10      # liglerden (Şampiyonlar Ligi hariç) oluşturulacak kupon sayısı
+CL_KUPON_ADEDI = 3    # Şampiyonlar Ligi kupon sayısı
+GUN_PENCERE = 7       # kuponlar için bugünden itibaren kaç gün ilerideki maçlara bakılsın
 KARADAG = ZoneInfo("Europe/Podgorica")
 GECMIS_DOSYA = "kupon_gecmisi.json"
 SONUCLAR = {}
@@ -186,24 +189,31 @@ def en_iyi(s):
     return {"ms": ms, "au": au, "kg": kg}
 
 
-def kuponlari_kur(maclar):
+def kuponlari_kur(maclar, adet=3):
     bilgi = [en_iyi(m) for m in maclar]
     kalan = list(range(len(maclar)))
     kuponlar = []
-    for _ in range(3):
-        if len(kalan) < 3:
-            break
+    for _ in range(adet):
         en_p, en = -1, None
+        # her kuponun maçları aynı günde olmalı: önce günlere böl
+        gunler = {}
         for i in kalan:
-            for j in kalan:
-                if j == i:
-                    continue
-                for k in kalan:
-                    if k in (i, j):
+            gunler.setdefault(maclar[i]["zaman"].astimezone(KARADAG).date(), []).append(i)
+        for gun_maclari in gunler.values():
+            if len(gun_maclari) < 3:
+                continue
+            for i in gun_maclari:
+                for j in gun_maclari:
+                    if j == i:
                         continue
-                    p = bilgi[i]["ms"][1] * bilgi[j]["au"][1] * bilgi[k]["kg"][1] / 10000
-                    if p > en_p:
-                        en_p, en = p, (i, j, k)
+                    for k in gun_maclari:
+                        if k in (i, j):
+                            continue
+                        p = bilgi[i]["ms"][1] * bilgi[j]["au"][1] * bilgi[k]["kg"][1] / 10000
+                        if p > en_p:
+                            en_p, en = p, (i, j, k)
+        if en is None:
+            break
         i, j, k = en
         bacaklar = [(maclar[i], bilgi[i]["ms"]), (maclar[j], bilgi[j]["au"]), (maclar[k], bilgi[k]["kg"])]
         bacaklar.sort(key=lambda b: b[0]["zaman"])
@@ -282,11 +292,12 @@ def kupon_bitti(k):
     return all(b["sonuc"] is not None for b in k["bacaklar"])
 
 
-def yeni_parti_gerekirse(gecmis, maclar):
+def yeni_parti_gerekirse(gecmis, maclar, grup="Genel", adet=3):
     kuponlar = gecmis["kuponlar"]
-    if kuponlar and not all(kupon_bitti(k) for k in kuponlar):
+    mevcut = [k for k in kuponlar if k.get("grup", "Genel") == grup]
+    if mevcut and not all(kupon_bitti(k) for k in mevcut):
         return
-    yeni = kuponlari_kur(maclar)
+    yeni = kuponlari_kur(maclar, adet)
     if not yeni:
         return
     gecmis["parti"] = gecmis.get("parti", 0) + 1
@@ -294,6 +305,7 @@ def yeni_parti_gerekirse(gecmis, maclar):
     for no, (bacaklar, p) in enumerate(yeni, 1):
         kuponlar.append({
             "parti": gecmis["parti"],
+            "grup": grup,
             "no": no,
             "olusturma": simdi,
             "toplam": round(p, 1),
@@ -412,6 +424,104 @@ def fiyat_bul(olay_oran, tahmin, olay):
     return None, False
 
 
+PIYASA_DOSYA = "piyasa.json"
+PIYASA_ARALIK_SAAT = 12  # tüm maçların 1/X/2 oranları en fazla bu kadar saatte bir yenilenir (lig başına 1 kredi)
+PIYASA = {}
+
+
+def piyasa_olayi(olay):
+    # Bir maçın 1/X/2 oranını sadeleştirir: önce Pinnacle, yoksa diğer sitelerin ortası
+    siteler = olay.get("bookmakers", [])
+
+    def h2h(site):
+        for m in site["markets"]:
+            if m["key"] == "h2h":
+                f = {o["name"]: o["price"] for o in m["outcomes"]}
+                t = (f.get(olay["home_team"]), f.get("Draw"), f.get(olay["away_team"]))
+                if all(t):
+                    return t
+        return None
+
+    pin = next((b for b in siteler if b["key"] == ORAN_SITE), None)
+    fiyat = h2h(pin) if pin else None
+    yedek = False
+    if fiyat is None:
+        hepsi = [x for x in (h2h(b) for b in siteler) if x]
+        if not hepsi:
+            return None
+        fiyat = tuple(sorted(x[i] for x in hepsi)[len(hepsi) // 2] for i in range(3))
+        yedek = True
+    return {"home_team": olay["home_team"], "away_team": olay["away_team"], "commence_time": olay["commence_time"], "f": list(fiyat), "yedek": yedek}
+
+
+def piyasayi_yukle():
+    global PIYASA
+    simdi = datetime.now(KARADAG)
+    try:
+        with open(PIYASA_DOSYA, encoding="utf-8") as f:
+            onbellek = json.load(f)
+    except (FileNotFoundError, ValueError):
+        onbellek = {}
+    PIYASA = onbellek.get("ligler", {})
+    zaman = onbellek.get("zaman")
+    if zaman and simdi - datetime.fromisoformat(zaman) < timedelta(hours=PIYASA_ARALIK_SAAT):
+        print("Piyasa oranları yeni, yenilenmedi")
+        return
+    if os.environ.get("GITHUB_ACTIONS") and not onbellek:
+        print("Güvenlik: piyasa.json yok, GitHub'da kredi harcamamak için çekilmedi")
+        return
+    anahtar = oran_anahtari_oku()
+    if not anahtar:
+        print("Oran anahtarı yok, piyasa oranları atlandı")
+        return
+    yeni = {}
+    harcanan = 0
+    for kod, spor in ODDS_LIG.items():
+        try:
+            r = requests.get(
+                f"https://api.the-odds-api.com/v4/sports/{spor}/odds",
+                params={"apiKey": anahtar, "regions": "eu", "markets": "h2h", "oddsFormat": "decimal"},
+                timeout=30,
+            )
+            if r.status_code != 200:
+                print("Piyasa isteği başarısız:", kod, r.status_code)
+                continue
+            harcanan += int(r.headers.get("x-requests-last", 1))
+            yeni[kod] = [o for o in (piyasa_olayi(x) for x in r.json()) if o]
+        except Exception as hata:
+            print("Piyasa hatası:", kod, hata)
+    if yeni:
+        PIYASA = {**PIYASA, **yeni}
+        with open(PIYASA_DOSYA, "w", encoding="utf-8") as f:
+            json.dump({"zaman": simdi.isoformat(), "ligler": PIYASA}, f, ensure_ascii=False)
+    print(f"Piyasa oranları güncellendi, {harcanan} kredi")
+
+
+def piyasa_olayini_bul(mac):
+    kod = {v: k for k, v in LIGLER.items()}.get(mac["lig"])
+    return oran_olayi_bul(PIYASA.get(kod, []), mac)
+
+
+def ms_fiyati(mac, tahmin):
+    olay = piyasa_olayini_bul(mac)
+    if not olay:
+        return None
+    return olay["f"][{"MS 1": 0, "MS X": 1, "MS 2": 2}[tahmin]], olay["yedek"]
+
+
+def piyasayi_uygula(tum):
+    sayac = 0
+    for m in tum:
+        olay = piyasa_olayini_bul(m)
+        if not olay:
+            continue
+        p = [1 / x for x in olay["f"]]
+        t = sum(p)
+        m["a"], m["b"], m["c"] = [round(100 * x / t) for x in p]
+        sayac += 1
+    print(f"{sayac} maçın 1/X/2 yüzdesi bahis sitesi oranlarından alındı, {len(tum) - sayac} maç modelde kaldı")
+
+
 def oranlari_guncelle(gecmis, tum):
     global ORANLAR, ORAN_ZAMAN, ORAN_YEDEK
     simdi = datetime.now(KARADAG)
@@ -422,11 +532,37 @@ def oranlari_guncelle(gecmis, tum):
         onbellek = {}
     ORANLAR = onbellek.get("oranlar", {})
     ORAN_YEDEK = set(onbellek.get("yedek", []))
-    if onbellek.get("zaman"):
-        ORAN_ZAMAN = datetime.fromisoformat(onbellek["zaman"]).strftime("%d.%m %H:%M")
-        if simdi - datetime.fromisoformat(onbellek["zaman"]) < timedelta(hours=ORAN_ARALIK_SAAT):
-            print("Oranlar yeni, yenilenmedi")
-            return
+    ms_haritasi = {m["id"]: m for m in tum}
+    for k in gecmis["kuponlar"]:
+        for b in k["bacaklar"]:
+            if b["sonuc"] is not None or not b["tahmin"].startswith("MS") or b["id"] not in ms_haritasi:
+                continue
+            mac = ms_haritasi[b["id"]]
+            if mac["zaman"] <= simdi:
+                continue
+            f = ms_fiyati(mac, b["tahmin"])
+            if f:
+                anahtar_ms = f"{b['id']}|{b['tahmin']}"
+                ORANLAR[anahtar_ms] = f[0]
+                if f[1]:
+                    ORAN_YEDEK.add(anahtar_ms)
+                else:
+                    ORAN_YEDEK.discard(anahtar_ms)
+    eski_zaman = onbellek.get("zaman")
+    sadece_eksik = False
+    if eski_zaman:
+        ORAN_ZAMAN = datetime.fromisoformat(eski_zaman).strftime("%d.%m %H:%M")
+        if simdi - datetime.fromisoformat(eski_zaman) < timedelta(hours=ORAN_ARALIK_SAAT):
+            mac_ids = {m["id"] for m in tum if m["zaman"] > simdi}
+            eksik = [
+                b for k in gecmis["kuponlar"] for b in k["bacaklar"]
+                if b["sonuc"] is None and b["id"] in mac_ids and f"{b['id']}|{b['tahmin']}" not in ORANLAR
+            ]
+            if not eksik:
+                print("Oranlar yeni, yenilenmedi")
+                return
+            sadece_eksik = True
+            print(f"{len(eksik)} bacağın oranı eksik, sadece onlar çekilecek")
     anahtar = oran_anahtari_oku()
     if not anahtar:
         print("Oran anahtarı yok, oranlar atlandı")
@@ -443,6 +579,10 @@ def oranlari_guncelle(gecmis, tum):
                 continue
             mac = mac_haritasi[b["id"]]
             if mac["zaman"] <= simdi:
+                continue
+            if sadece_eksik and f"{b['id']}|{b['tahmin']}" in ORANLAR:
+                continue
+            if b["tahmin"].startswith("MS") and ms_fiyati(mac, b["tahmin"]):
                 continue
             anahtar_lig = ODDS_LIG.get(kod_bul.get(mac["lig"]))
             if not anahtar_lig:
@@ -478,9 +618,11 @@ def oranlari_guncelle(gecmis, tum):
     if yeni:
         ORANLAR = {**ORANLAR, **yeni}
         ORAN_YEDEK = (ORAN_YEDEK - set(yeni)) | yeni_yedek
-        ORAN_ZAMAN = simdi.strftime("%d.%m %H:%M")
+        if not sadece_eksik:
+            ORAN_ZAMAN = simdi.strftime("%d.%m %H:%M")
+        kayit_zaman = eski_zaman if sadece_eksik else simdi.isoformat()
         with open(ORAN_DOSYA, "w", encoding="utf-8") as f:
-            json.dump({"zaman": simdi.isoformat(), "oranlar": ORANLAR, "yedek": sorted(ORAN_YEDEK)}, f, ensure_ascii=False, indent=1)
+            json.dump({"zaman": kayit_zaman, "oranlar": ORANLAR, "yedek": sorted(ORAN_YEDEK)}, f, ensure_ascii=False, indent=1)
     print(f"Oranlar güncellendi, {len(yeni)} oran, {harcanan} kredi")
 
 
@@ -521,7 +663,7 @@ def toplam_oran_yazisi(k):
 
 def kupon_html(k):
     durum = kupon_durumu(k)
-    html = f"<div class='kupon {durum}'><div class='kupon-baslik'>Kupon {k['no']}<span class='rozet {durum}'>{DURUM_YAZI[durum]}</span></div>"
+    html = f"<div class='kupon {durum}'><div class='kupon-baslik'>{'ŞL ' if k.get('grup') == 'CL' else ''}Kupon {k['no']}<span class='rozet {durum}'>{DURUM_YAZI[durum]}</span></div>"
     for b in k["bacaklar"]:
         z = datetime.fromisoformat(b["zaman"]).astimezone(KARADAG)
         zaman = gun_etiketi(z) + " · " + z.strftime("%H:%M")
@@ -581,13 +723,25 @@ def kuponlari_yaz(gecmis):
     kuponlar = gecmis["kuponlar"]
     if not kuponlar:
         return ""
-    son = max(k["parti"] for k in kuponlar)
-    guncel = sorted([k for k in kuponlar if k["parti"] == son], key=lambda k: k["no"])
-    eski = sorted([k for k in kuponlar if k["parti"] != son], key=lambda k: (-k["parti"], k["no"]))[:30]
-    hazir = datetime.fromisoformat(guncel[0]["olusturma"]).strftime("%d.%m %H:%M")
+    def guncel_bul(grup):
+        g = [k for k in kuponlar if k.get("grup", "Genel") == grup]
+        if not g:
+            return []
+        son = max(k["parti"] for k in g)
+        return sorted([k for k in g if k["parti"] == son], key=lambda k: k["no"])
+
+    guncel = guncel_bul("Genel")
+    guncel_cl = guncel_bul("CL")
+    kullanilan = {id(k) for k in guncel + guncel_cl}
+    eski = sorted([k for k in kuponlar if id(k) not in kullanilan], key=lambda k: (-k["parti"], k["no"]))[:30]
+    ilk = (guncel or guncel_cl)[0]
+    hazir = datetime.fromisoformat(ilk["olusturma"]).strftime("%d.%m %H:%M")
     html = f"<div class='kuponlar'><h2>Önerilen Kuponlar <small>hazırlanma: {hazir}</small></h2>"
     html += "<div class='kupon-izgara'>" + "".join(kupon_html(k) for k in guncel) + "</div>"
-    html += "<p class='kupon-not'>Yaklaşan ilk 20 maçtan seçilir. Kupon 1 en yüksek ihtimallidir. Maçlar bitene kadar aynı kuponlar kalır, sonuçlar otomatik işlenir. Yüzdeler model tahminidir, kazanç garantisi vermez.</p>"
+    if guncel_cl:
+        html += "<h3 class='alt-baslik'>Şampiyonlar Ligi Kuponları</h3>"
+        html += "<div class='kupon-izgara'>" + "".join(kupon_html(k) for k in guncel_cl) + "</div>"
+    html += "<p class='kupon-not'>Yaklaşan maçlardan seçilir, her kuponun maçları aynı gün oynanır. Kupon 1 en yüksek ihtimallidir. Maçlar bitene kadar aynı kuponlar kalır, sonuçlar otomatik işlenir. 1/X/2 yüzdeleri bahis sitesi oranlarından, diğerleri modelden hesaplanır. Kazanç garantisi yoktur.</p>"
     if ORANLAR:
         html += f"<p class='kupon-not'>Oranlar Pinnacle sitesinden alınır, SBbet oranlarından farklı olabilir ve maç başlayana kadar değişir. Son güncelleme: {ORAN_ZAMAN}.</p>"
         if ORAN_YEDEK:
@@ -605,11 +759,17 @@ for kod in LIGLER:
     tum += lig_maclari(kod)
     print(LIGLER[kod], "tamam")
 tum.sort(key=lambda s: s["zaman"])
+piyasayi_yukle()
+piyasayi_uygula(tum)
 
 kartlar = "".join(kart_yap(s) for s in tum)
 gecmis = gecmis_oku()
 sonuclari_isle(gecmis)
-yeni_parti_gerekirse(gecmis, tum[:20])
+sinir = datetime.now(KARADAG) + timedelta(days=GUN_PENCERE)
+lig_havuz = [m for m in tum if m["lig"] != LIGLER["CL"] and m["zaman"] <= sinir]
+cl_havuz = [m for m in tum if m["lig"] == LIGLER["CL"]]
+yeni_parti_gerekirse(gecmis, lig_havuz, "Genel", KUPON_ADEDI)
+yeni_parti_gerekirse(gecmis, cl_havuz, "CL", CL_KUPON_ADEDI)
 gecmis_yaz(gecmis)
 oranlari_guncelle(gecmis, tum)
 kuponlar_html = kuponlari_yaz(gecmis)
@@ -679,6 +839,7 @@ select { font-size: 16px; padding: 8px 12px; background: #1e293b; color: #e5e7eb
 .oran-toplam { display: block; margin-top: 6px; font-size: 14px; }
 .oran-toplam b { font-size: 20px; }
 .kupon-not { color: #94a3b8; font-size: 12px; margin: 10px 0 0; }
+.alt-baslik { margin: 26px 0 12px; font-size: 18px; color: #f5c542; }
 .kuponlar h2 small { font-size: 12px; font-weight: normal; color: #94a3b8; margin-left: 8px; }
 .kupon.tuttu { border-top-color: #22b14c; }
 .kupon.tutmadi { border-top-color: #ed1c24; }
