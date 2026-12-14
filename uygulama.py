@@ -324,6 +324,7 @@ ODDS_LIG = {
     "CL": "soccer_uefa_champs_league",
 }
 ORANLAR = {}
+ORAN_YEDEK = set()
 ORAN_ZAMAN = ""
 
 
@@ -378,30 +379,41 @@ def piyasa_ve_secim(tahmin):
     return "alternate_totals", float(tahmin.split()[0].replace(",", "."))
 
 
-def fiyat_bul(olay_oran, tahmin, olay):
+def site_fiyati(site, tahmin, olay):
     piyasa, nokta = piyasa_ve_secim(tahmin)
-    for b in olay_oran.get("bookmakers", []):
-        if b["key"] != ORAN_SITE:
+    for m in site["markets"]:
+        if m["key"] != piyasa:
             continue
-        for m in b["markets"]:
-            if m["key"] != piyasa:
-                continue
-            for o in m["outcomes"]:
-                if piyasa == "h2h":
-                    ad_ = {"MS 1": olay["home_team"], "MS X": "Draw", "MS 2": olay["away_team"]}[tahmin]
-                    if o["name"] == ad_:
-                        return o["price"]
-                elif piyasa == "btts":
-                    if o["name"] == ("Yes" if tahmin == "KG Var" else "No"):
-                        return o["price"]
-                else:
-                    if o.get("point") == nokta and o["name"] == ("Over" if tahmin.endswith("Üst") else "Under"):
-                        return o["price"]
+        for o in m["outcomes"]:
+            if piyasa == "h2h":
+                ad_ = {"MS 1": olay["home_team"], "MS X": "Draw", "MS 2": olay["away_team"]}[tahmin]
+                if o["name"] == ad_:
+                    return o["price"]
+            elif piyasa == "btts":
+                if o["name"] == ("Yes" if tahmin == "KG Var" else "No"):
+                    return o["price"]
+            else:
+                if o.get("point") == nokta and o["name"] == ("Over" if tahmin.endswith("Üst") else "Under"):
+                    return o["price"]
     return None
 
 
+def fiyat_bul(olay_oran, tahmin, olay):
+    # Önce Pinnacle; yoksa diğer sitelerin ortası (medyan). Dönüş: (fiyat, yedek_mi)
+    siteler = olay_oran.get("bookmakers", [])
+    for b in siteler:
+        if b["key"] == ORAN_SITE:
+            f = site_fiyati(b, tahmin, olay)
+            if f:
+                return f, False
+    fiyatlar = sorted(f for f in (site_fiyati(b, tahmin, olay) for b in siteler) if f)
+    if fiyatlar:
+        return fiyatlar[len(fiyatlar) // 2], True
+    return None, False
+
+
 def oranlari_guncelle(gecmis, tum):
-    global ORANLAR, ORAN_ZAMAN
+    global ORANLAR, ORAN_ZAMAN, ORAN_YEDEK
     simdi = datetime.now(KARADAG)
     try:
         with open(ORAN_DOSYA, encoding="utf-8") as f:
@@ -409,6 +421,7 @@ def oranlari_guncelle(gecmis, tum):
     except (FileNotFoundError, ValueError):
         onbellek = {}
     ORANLAR = onbellek.get("oranlar", {})
+    ORAN_YEDEK = set(onbellek.get("yedek", []))
     if onbellek.get("zaman"):
         ORAN_ZAMAN = datetime.fromisoformat(onbellek["zaman"]).strftime("%d.%m %H:%M")
         if simdi - datetime.fromisoformat(onbellek["zaman"]) < timedelta(hours=ORAN_ARALIK_SAAT):
@@ -420,6 +433,7 @@ def oranlari_guncelle(gecmis, tum):
         return
     mac_haritasi = {m["id"]: m for m in tum}
     yeni = {}
+    yeni_yedek = set()
     kod_bul = {v: k for k, v in LIGLER.items()}
     olay_onbellek = {}
     harcanan = 0
@@ -451,18 +465,22 @@ def oranlari_guncelle(gecmis, tum):
                 if r.status_code != 200:
                     print("Oran isteği başarısız:", r.status_code)
                     continue
-                fiyat = fiyat_bul(r.json(), b["tahmin"], olay)
+                fiyat, yedek = fiyat_bul(r.json(), b["tahmin"], olay)
                 if fiyat:
-                    yeni[f"{b['id']}|{b['tahmin']}"] = fiyat
+                    anahtar_k = f"{b['id']}|{b['tahmin']}"
+                    yeni[anahtar_k] = fiyat
+                    if yedek:
+                        yeni_yedek.add(anahtar_k)
                 else:
                     print("Oran bulunamadı:", ad(mac["ev"]), b["tahmin"])
             except Exception as hata:
                 print("Oran hatası:", hata)
     if yeni:
         ORANLAR = {**ORANLAR, **yeni}
+        ORAN_YEDEK = (ORAN_YEDEK - set(yeni)) | yeni_yedek
         ORAN_ZAMAN = simdi.strftime("%d.%m %H:%M")
         with open(ORAN_DOSYA, "w", encoding="utf-8") as f:
-            json.dump({"zaman": simdi.isoformat(), "oranlar": ORANLAR}, f, ensure_ascii=False, indent=1)
+            json.dump({"zaman": simdi.isoformat(), "oranlar": ORANLAR, "yedek": sorted(ORAN_YEDEK)}, f, ensure_ascii=False, indent=1)
     print(f"Oranlar güncellendi, {len(yeni)} oran, {harcanan} kredi")
 
 
@@ -483,7 +501,10 @@ def oran_etiketi(b):
     if b["sonuc"] is not None:
         return ""
     fiyat = ORANLAR.get(f"{b['id']}|{b['tahmin']}")
-    return f"<span class='oran'>{fiyat:.2f}</span>" if fiyat else ""
+    if not fiyat:
+        return ""
+    yildiz = "*" if f"{b['id']}|{b['tahmin']}" in ORAN_YEDEK else ""
+    return f"<span class='oran'>{fiyat:.2f}{yildiz}</span>"
 
 
 def toplam_oran_yazisi(k):
@@ -569,6 +590,8 @@ def kuponlari_yaz(gecmis):
     html += "<p class='kupon-not'>Yaklaşan ilk 20 maçtan seçilir. Kupon 1 en yüksek ihtimallidir. Maçlar bitene kadar aynı kuponlar kalır, sonuçlar otomatik işlenir. Yüzdeler model tahminidir, kazanç garantisi vermez.</p>"
     if ORANLAR:
         html += f"<p class='kupon-not'>Oranlar Pinnacle sitesinden alınır, SBbet oranlarından farklı olabilir ve maç başlayana kadar değişir. Son güncelleme: {ORAN_ZAMAN}.</p>"
+        if ORAN_YEDEK:
+            html += "<p class='kupon-not'>* işaretli oranlar Pinnacle'da bulunamadığı için diğer sitelerin ortası alınmıştır.</p>"
     html += "</div>"
     html += performans_html(kuponlar)
     if eski:
