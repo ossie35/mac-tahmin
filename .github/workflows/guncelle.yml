@@ -17,10 +17,13 @@ jobs:
       - run: python uygulama.py
         env:
           FOOTBALL_KEY: ${{ secrets.FOOTBALL_KEY }}
+          ODDS_KEY: ${{ secrets.ODDS_KEY }}
       - name: Degisiklikleri kaydet
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@users.github.com"
           git add tahmin.html
+          git add kupon_gecmisi.json || true
+          git add oranlar.json || true
           git commit -m "Sayfa guncellendi" || echo "Degisiklik yok"
           git push
