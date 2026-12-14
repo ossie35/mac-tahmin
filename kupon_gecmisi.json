@@ -1,0 +1,119 @@
+{
+ "parti": 1,
+ "kuponlar": [
+  {
+   "parti": 1,
+   "no": 1,
+   "olusturma": "2026-12-14T02:21+01:00",
+   "toplam": 38.2,
+   "bacaklar": [
+    {
+     "id": 558482,
+     "lig": "Serie A",
+     "ev": "Frosinone",
+     "dep": "Lazio",
+     "zaman": "2026-12-18T18:30:00+01:00",
+     "tahmin": "KG Var",
+     "yuzde": 67,
+     "sonuc": null
+    },
+    {
+     "id": 565894,
+     "lig": "Bundesliga",
+     "ev": "Bayern",
+     "dep": "Bremen",
+     "zaman": "2026-12-18T20:30:00+01:00",
+     "tahmin": "MS 1",
+     "yuzde": 64,
+     "sonuc": null
+    },
+    {
+     "id": 565896,
+     "lig": "Bundesliga",
+     "ev": "Leverkusen",
+     "dep": "Frankfurt",
+     "zaman": "2026-12-19T15:30:00+01:00",
+     "tahmin": "1,5 Üst",
+     "yuzde": 89,
+     "sonuc": null
+    }
+   ]
+  },
+  {
+   "parti": 1,
+   "no": 2,
+   "olusturma": "2026-12-14T02:21+01:00",
+   "toplam": 36.6,
+   "bacaklar": [
+    {
+     "id": 565895,
+     "lig": "Bundesliga",
+     "ev": "Elversberg",
+     "dep": "HSV",
+     "zaman": "2026-12-19T15:30:00+01:00",
+     "tahmin": "MS 1",
+     "yuzde": 62,
+     "sonuc": null
+    },
+    {
+     "id": 565901,
+     "lig": "Bundesliga",
+     "ev": "Augsburg",
+     "dep": "SC Paderborn",
+     "zaman": "2026-12-19T15:30:00+01:00",
+     "tahmin": "1,5 Üst",
+     "yuzde": 88,
+     "sonuc": null
+    },
+    {
+     "id": 565899,
+     "lig": "Bundesliga",
+     "ev": "Mainz",
+     "dep": "1. FC Köln",
+     "zaman": "2026-12-19T15:30:00+01:00",
+     "tahmin": "KG Var",
+     "yuzde": 67,
+     "sonuc": null
+    }
+   ]
+  },
+  {
+   "parti": 1,
+   "no": 3,
+   "olusturma": "2026-12-14T02:21+01:00",
+   "toplam": 31.8,
+   "bacaklar": [
+    {
+     "id": 558486,
+     "lig": "Serie A",
+     "ev": "Lecce",
+     "dep": "Inter",
+     "zaman": "2026-12-18T20:45:00+01:00",
+     "tahmin": "1,5 Üst",
+     "yuzde": 86,
+     "sonuc": null
+    },
+    {
+     "id": 564797,
+     "lig": "La Liga",
+     "ev": "Sevilla FC",
+     "dep": "Santander",
+     "zaman": "2026-12-19T14:00:00+01:00",
+     "tahmin": "KG Var",
+     "yuzde": 66,
+     "sonuc": null
+    },
+    {
+     "id": 560698,
+     "lig": "Premier Lig",
+     "ev": "Bournemouth",
+     "dep": "Coventry City",
+     "zaman": "2026-12-19T16:00:00+01:00",
+     "tahmin": "MS 1",
+     "yuzde": 56,
+     "sonuc": null
+    }
+   ]
+  }
+ ]
+}
