@@ -93,7 +93,8 @@ def lig_maclari(kod):
         guc[t] = (h, s)
 
     sonuc = []
-    gelecek = [m for m in maclar if m["status"] in ("TIMED", "SCHEDULED")][:10]
+    simdi_utc = datetime.now(ZoneInfo("UTC"))
+    gelecek = [m for m in maclar if m["status"] in ("TIMED", "SCHEDULED") and datetime.fromisoformat(m["utcDate"]) > simdi_utc][:10]
     for m in gelecek:
         ev = m["homeTeam"]["name"]
         dep = m["awayTeam"]["name"]
@@ -163,7 +164,7 @@ def kart_yap(s):
     saat = s["zaman"].strftime("%H:%M")
     gun = gun_etiketi(s["zaman"])
     bayrak = f"https://flagcdn.com/w40/{s['bayrak']}.png"
-    kart = f"<div class='kart' data-lig='{s['lig']}'>"
+    kart = f"<div class='kart' data-lig='{s['lig']}' data-bas='{int(s['zaman'].timestamp() * 1000)}'>"
     kart += f"<div class='ust'><span class='lig'><img src='{bayrak}' alt=''>{s['lig']}</span><span class='yildiz' onclick='yildiz(this)'>☆</span></div>"
     kart += f"<div class='orta'>{takim_blogu(s['ev'])}<div class='saat'><span class='gun'>{gun}</span><b>{saat}</b><small>vs</small></div>{takim_blogu(s['dep'])}</div>"
     kart += sonuc_kutulari(s["a"], s["b"], s["c"])
@@ -524,10 +525,13 @@ function filtrele() {
   var secim = document.getElementById("lig").value;
   var kartlar = document.querySelectorAll(".kart");
   for (var i = 0; i < kartlar.length; i++) {
-    var goster = secim === "Tüm ligler" || kartlar[i].dataset.lig === secim;
+    var basladi = Date.now() >= Number(kartlar[i].dataset.bas);
+    var goster = !basladi && (secim === "Tüm ligler" || kartlar[i].dataset.lig === secim);
     kartlar[i].style.display = goster ? "" : "none";
   }
 }
+filtrele();
+setInterval(filtrele, 60000);
 </script>
 </body>
 </html>"""
