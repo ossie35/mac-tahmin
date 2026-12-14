@@ -1,6 +1,9 @@
+import difflib
 import json
 import math
 import os
+import re
+import unicodedata
 import requests
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -310,6 +313,159 @@ def yeni_parti_gerekirse(gecmis, maclar):
         })
 
 
+ORAN_DOSYA = "oranlar.json"
+ORAN_ARALIK_SAAT = 14  # oranlar en fazla bu kadar saatte bir yenilenir (kredi tasarrufu)
+ORAN_SITE = "pinnacle"
+ODDS_LIG = {
+    "PL": "soccer_epl",
+    "PD": "soccer_spain_la_liga",
+    "SA": "soccer_italy_serie_a",
+    "BL1": "soccer_germany_bundesliga",
+    "CL": "soccer_uefa_champs_league",
+}
+ORANLAR = {}
+ORAN_ZAMAN = ""
+
+
+def oran_anahtari_oku():
+    anahtar = os.environ.get("ODDS_KEY")
+    if anahtar:
+        return anahtar.strip()
+    try:
+        with open("anahtar_oran.txt", encoding="utf-8") as f:
+            return f.read().strip()
+    except FileNotFoundError:
+        return None
+
+
+def ad_sade(x):
+    x = unicodedata.normalize("NFKD", x).encode("ascii", "ignore").decode().lower()
+    x = x.replace("&", " and ")
+    kelimeler = [w for w in re.split(r"[^a-z0-9]+", x) if w and w not in ("fc", "afc", "cf", "ac", "as", "ssc", "fsv", "sv", "vfl", "vfb", "sc", "1", "calcio")]
+    return " ".join(kelimeler)
+
+
+def ad_benzerlik(a, b):
+    a, b = ad_sade(a), ad_sade(b)
+    if not a or not b:
+        return 0
+    oran = difflib.SequenceMatcher(None, a, b).ratio()
+    if set(a.split()) <= set(b.split()) or set(b.split()) <= set(a.split()):
+        oran = max(oran, 0.9)
+    return oran
+
+
+def oran_olayi_bul(olaylar, mac):
+    hedef = mac["zaman"]
+    yakin = [o for o in olaylar if abs(datetime.fromisoformat(o["commence_time"].replace("Z", "+00:00")) - hedef) <= timedelta(hours=2)]
+    if not yakin:
+        return None
+    if len(yakin) == 1:
+        return yakin[0]
+    en, en_puan = None, 0
+    for o in yakin:
+        puan = ad_benzerlik(mac["ev"]["name"], o["home_team"]) + ad_benzerlik(mac["dep"]["name"], o["away_team"])
+        if puan > en_puan:
+            en, en_puan = o, puan
+    return en if en_puan >= 0.9 else None
+
+
+def piyasa_ve_secim(tahmin):
+    if tahmin.startswith("MS"):
+        return "h2h", None
+    if tahmin.startswith("KG"):
+        return "btts", None
+    return "alternate_totals", float(tahmin.split()[0].replace(",", "."))
+
+
+def fiyat_bul(olay_oran, tahmin, olay):
+    piyasa, nokta = piyasa_ve_secim(tahmin)
+    for b in olay_oran.get("bookmakers", []):
+        if b["key"] != ORAN_SITE:
+            continue
+        for m in b["markets"]:
+            if m["key"] != piyasa:
+                continue
+            for o in m["outcomes"]:
+                if piyasa == "h2h":
+                    ad_ = {"MS 1": olay["home_team"], "MS X": "Draw", "MS 2": olay["away_team"]}[tahmin]
+                    if o["name"] == ad_:
+                        return o["price"]
+                elif piyasa == "btts":
+                    if o["name"] == ("Yes" if tahmin == "KG Var" else "No"):
+                        return o["price"]
+                else:
+                    if o.get("point") == nokta and o["name"] == ("Over" if tahmin.endswith("Üst") else "Under"):
+                        return o["price"]
+    return None
+
+
+def oranlari_guncelle(gecmis, tum):
+    global ORANLAR, ORAN_ZAMAN
+    simdi = datetime.now(KARADAG)
+    try:
+        with open(ORAN_DOSYA, encoding="utf-8") as f:
+            onbellek = json.load(f)
+    except (FileNotFoundError, ValueError):
+        onbellek = {}
+    ORANLAR = onbellek.get("oranlar", {})
+    if onbellek.get("zaman"):
+        ORAN_ZAMAN = datetime.fromisoformat(onbellek["zaman"]).strftime("%d.%m %H:%M")
+        if simdi - datetime.fromisoformat(onbellek["zaman"]) < timedelta(hours=ORAN_ARALIK_SAAT):
+            print("Oranlar yeni, yenilenmedi")
+            return
+    anahtar = oran_anahtari_oku()
+    if not anahtar:
+        print("Oran anahtarı yok, oranlar atlandı")
+        return
+    mac_haritasi = {m["id"]: m for m in tum}
+    yeni = {}
+    kod_bul = {v: k for k, v in LIGLER.items()}
+    olay_onbellek = {}
+    harcanan = 0
+    for k in gecmis["kuponlar"]:
+        for b in k["bacaklar"]:
+            if b["sonuc"] is not None or b["id"] not in mac_haritasi:
+                continue
+            mac = mac_haritasi[b["id"]]
+            if mac["zaman"] <= simdi:
+                continue
+            anahtar_lig = ODDS_LIG.get(kod_bul.get(mac["lig"]))
+            if not anahtar_lig:
+                continue
+            try:
+                if anahtar_lig not in olay_onbellek:
+                    r = requests.get(f"https://api.the-odds-api.com/v4/sports/{anahtar_lig}/events", params={"apiKey": anahtar}, timeout=30)
+                    olay_onbellek[anahtar_lig] = r.json() if r.status_code == 200 else []
+                olay = oran_olayi_bul(olay_onbellek[anahtar_lig], mac)
+                if not olay:
+                    print("Oran için maç eşleşmedi:", ad(mac["ev"]), "-", ad(mac["dep"]))
+                    continue
+                piyasa, _ = piyasa_ve_secim(b["tahmin"])
+                r = requests.get(
+                    f"https://api.the-odds-api.com/v4/sports/{anahtar_lig}/events/{olay['id']}/odds",
+                    params={"apiKey": anahtar, "regions": "eu", "markets": piyasa, "oddsFormat": "decimal"},
+                    timeout=30,
+                )
+                harcanan += 1
+                if r.status_code != 200:
+                    print("Oran isteği başarısız:", r.status_code)
+                    continue
+                fiyat = fiyat_bul(r.json(), b["tahmin"], olay)
+                if fiyat:
+                    yeni[f"{b['id']}|{b['tahmin']}"] = fiyat
+                else:
+                    print("Oran bulunamadı:", ad(mac["ev"]), b["tahmin"])
+            except Exception as hata:
+                print("Oran hatası:", hata)
+    if yeni:
+        ORANLAR = {**ORANLAR, **yeni}
+        ORAN_ZAMAN = simdi.strftime("%d.%m %H:%M")
+        with open(ORAN_DOSYA, "w", encoding="utf-8") as f:
+            json.dump({"zaman": simdi.isoformat(), "oranlar": ORANLAR}, f, ensure_ascii=False, indent=1)
+    print(f"Oranlar güncellendi, {len(yeni)} oran, {harcanan} kredi")
+
+
 DURUM_YAZI = {"bekliyor": "Bekliyor", "tuttu": "Tuttu", "tutmadi": "Tutmadı", "iptal": "İptal"}
 
 
@@ -323,6 +479,25 @@ def bacak_ikon(sonuc):
     return "⏳"
 
 
+def oran_etiketi(b):
+    if b["sonuc"] is not None:
+        return ""
+    fiyat = ORANLAR.get(f"{b['id']}|{b['tahmin']}")
+    return f"<span class='oran'>{fiyat:.2f}</span>" if fiyat else ""
+
+
+def toplam_oran_yazisi(k):
+    if any(b["sonuc"] is not None for b in k["bacaklar"]):
+        return ""
+    fiyatlar = [ORANLAR.get(f"{b['id']}|{b['tahmin']}") for b in k["bacaklar"]]
+    if not all(fiyatlar):
+        return ""
+    t = 1
+    for f in fiyatlar:
+        t *= f
+    return f"<span class='oran-toplam'>Toplam oran <b>{t:.2f}</b></span>"
+
+
 def kupon_html(k):
     durum = kupon_durumu(k)
     html = f"<div class='kupon {durum}'><div class='kupon-baslik'>Kupon {k['no']}<span class='rozet {durum}'>{DURUM_YAZI[durum]}</span></div>"
@@ -333,10 +508,11 @@ def kupon_html(k):
         html += (
             f"<div class='bacak'><div class='bilgi'><b>{b['ev']} - {b['dep']}</b><small>{zaman}{skor}</small></div>"
             f"<div class='secim-kutu'><span class='tahmin'>{b['tahmin']}</span>"
+            f"{oran_etiketi(b)}"
             f"<span class='kutu {kutu_rengi(b['yuzde'])}'>%{b['yuzde']}</span>"
             f"<span class='ikon'>{bacak_ikon(b['sonuc'])}</span></div></div>"
         )
-    html += f"<div class='kupon-toplam'>Tutma ihtimali <b>%{k['toplam']:.0f}</b></div></div>"
+    html += f"<div class='kupon-toplam'>Tutma ihtimali <b>%{k['toplam']:.0f}</b>{toplam_oran_yazisi(k)}</div></div>"
     return html
 
 
@@ -390,7 +566,10 @@ def kuponlari_yaz(gecmis):
     hazir = datetime.fromisoformat(guncel[0]["olusturma"]).strftime("%d.%m %H:%M")
     html = f"<div class='kuponlar'><h2>Önerilen Kuponlar <small>hazırlanma: {hazir}</small></h2>"
     html += "<div class='kupon-izgara'>" + "".join(kupon_html(k) for k in guncel) + "</div>"
-    html += "<p class='kupon-not'>Yaklaşan ilk 20 maçtan seçilir. Kupon 1 en yüksek ihtimallidir. Maçlar bitene kadar aynı kuponlar kalır, sonuçlar otomatik işlenir. Yüzdeler model tahminidir, kazanç garantisi vermez.</p></div>"
+    html += "<p class='kupon-not'>Yaklaşan ilk 20 maçtan seçilir. Kupon 1 en yüksek ihtimallidir. Maçlar bitene kadar aynı kuponlar kalır, sonuçlar otomatik işlenir. Yüzdeler model tahminidir, kazanç garantisi vermez.</p>"
+    if ORANLAR:
+        html += f"<p class='kupon-not'>Oranlar Pinnacle sitesinden alınır, SBbet oranlarından farklı olabilir ve maç başlayana kadar değişir. Son güncelleme: {ORAN_ZAMAN}.</p>"
+    html += "</div>"
     html += performans_html(kuponlar)
     if eski:
         html += "<div class='kuponlar'><details><summary>Geçmiş kuponlar</summary><div class='kupon-izgara'>"
@@ -409,6 +588,7 @@ gecmis = gecmis_oku()
 sonuclari_isle(gecmis)
 yeni_parti_gerekirse(gecmis, tum[:20])
 gecmis_yaz(gecmis)
+oranlari_guncelle(gecmis, tum)
 kuponlar_html = kuponlari_yaz(gecmis)
 secenekler = "".join(f"<option>{ad}</option>" for ad in LIGLER.values())
 
@@ -472,6 +652,9 @@ select { font-size: 16px; padding: 8px 12px; background: #1e293b; color: #e5e7eb
 .tahmin { font-weight: bold; font-size: 14px; }
 .kupon-toplam { margin-top: 14px; padding: 10px; border-radius: 12px; text-align: center; color: white; background: linear-gradient(135deg, #1b2a4a, #2b4a7a); }
 .kupon-toplam b { color: #f5c542; font-size: 20px; margin-left: 6px; }
+.oran { background: #273449; color: #f5c542; font-weight: bold; font-size: 14px; padding: 5px 8px; border-radius: 8px; }
+.oran-toplam { display: block; margin-top: 6px; font-size: 14px; }
+.oran-toplam b { font-size: 20px; }
 .kupon-not { color: #94a3b8; font-size: 12px; margin: 10px 0 0; }
 .kuponlar h2 small { font-size: 12px; font-weight: normal; color: #94a3b8; margin-left: 8px; }
 .kupon.tuttu { border-top-color: #22b14c; }
