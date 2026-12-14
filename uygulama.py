@@ -3,6 +3,7 @@ import json
 import math
 import os
 import re
+import time
 import unicodedata
 import requests
 from datetime import datetime, timedelta
@@ -833,10 +834,66 @@ def kuponlari_yaz(gecmis):
     return html
 
 
+PUANLAR = {}
+
+
+def puan_durumu(kod):
+    adres = f"https://api.football-data.org/v4/competitions/{kod}/standings"
+    for deneme in range(2):
+        try:
+            veri = requests.get(adres, headers={"X-Auth-Token": ANAHTAR}, timeout=30).json()
+        except Exception as hata:
+            print("Puan durumu alınamadı:", kod, hata)
+            veri = {}
+        tablolar = [t for t in veri.get("standings", []) if t.get("type") == "TOTAL"]
+        if tablolar:
+            return tablolar
+        if deneme == 0:
+            time.sleep(20)  # istek sınırına takıldıysak bir kez daha dene
+    print("Puan durumu boş geldi:", kod)
+    return []
+
+
+def puan_html(puanlar):
+    html = ""
+    for kod, ad_lig in LIGLER.items():
+        tablolar = puanlar.get(kod)
+        if not tablolar:
+            continue
+        html += f"<div class='puan-lig' data-lig='{ad_lig}' style='display:none'>"
+        html += f"<div class='puan-baslik'><b>{ad_lig}</b><button class='puan-kapat' onclick='puanKapat()'>✕</button></div>"
+        for t in tablolar:
+            if len(tablolar) > 1 and t.get("group"):
+                html += f"<div class='puan-grup'>{t['group'].replace('_', ' ')}</div>"
+            html += "<table class='tablo puan-tablo'>"
+            html += "<colgroup><col style='width:26px'><col><col style='width:26px'><col style='width:26px'><col style='width:26px'><col style='width:26px'><col style='width:36px'><col style='width:30px'></colgroup>"
+            html += "<tr><th>#</th><th>Takım</th><th>O</th><th>G</th><th>B</th><th>M</th><th>Av</th><th>P</th></tr>"
+            for r in t["table"]:
+                takim = r["team"]
+                isim = takim.get("shortName") or takim.get("name", "")
+                logo = f"<img src='{takim['crest']}' alt=''>" if takim.get("crest") else ""
+                av = r["goalDifference"]
+                av = f"+{av}" if av > 0 else str(av)
+                html += (
+                    f"<tr><td>{r['position']}</td><td class='pt-takim'>{logo}{isim}</td>"
+                    f"<td>{r['playedGames']}</td><td>{r['won']}</td><td>{r['draw']}</td><td>{r['lost']}</td>"
+                    f"<td>{av}</td><td><b>{r['points']}</b></td></tr>"
+                )
+            html += "</table>"
+        html += "</div>"
+    return html
+
+
 tum = []
 for kod in LIGLER:
     tum += lig_maclari(kod)
     print(LIGLER[kod], "tamam")
+for kod in LIGLER:
+    time.sleep(7)  # ücretsiz anahtar dakikada 10 isteğe izin verir
+    PUANLAR[kod] = puan_durumu(kod)
+    print(LIGLER[kod], "puan durumu tamam")
+puan_icerik = puan_html(PUANLAR)
+puan_secenekler = "".join(f"<option>{ad}</option>" for kod, ad in LIGLER.items() if PUANLAR.get(kod))
 tum.sort(key=lambda s: s["zaman"])
 piyasayi_yukle()
 piyasayi_uygula(tum)
@@ -874,6 +931,19 @@ header p { margin: 4px 0; color: #c9d6e8; }
 .kupon-buton:hover { background: #3b5f94; }
 .kupon-buton.acik { background: #f5c542; color: #1f2937; }
 #kupon-alani { display: none; }
+.duzen { display: flex; justify-content: center; align-items: flex-start; gap: 20px; max-width: 1500px; margin: 0 auto; padding-right: 20px; box-sizing: border-box; }
+.sol { flex: 0 1 1100px; min-width: 0; }
+.sag { display: none; flex: 0 0 360px; width: 360px; position: sticky; top: 16px; margin-top: 24px; max-height: calc(100vh - 32px); overflow-y: auto; background: #1e293b; border-radius: 18px; padding: 14px; box-sizing: border-box; box-shadow: 0 2px 10px rgba(0,0,0,0.4); }
+.sag.acik { display: block; }
+.puan-baslik { display: flex; justify-content: space-between; align-items: center; font-size: 18px; }
+.puan-kapat { background: none; border: none; color: #94a3b8; font-size: 18px; cursor: pointer; }
+.puan-kapat:hover { color: white; }
+.puan-grup { margin-top: 10px; color: #f5c542; font-size: 13px; font-weight: 600; }
+.tablo.puan-tablo { margin-top: 8px; table-layout: fixed; background: #273449; }
+.tablo.puan-tablo th, .tablo.puan-tablo td { padding: 6px 3px; font-size: 12px; }
+.tablo.puan-tablo td.pt-takim { text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.puan-tablo img { width: 16px; height: 16px; object-fit: contain; vertical-align: middle; margin-right: 6px; }
+@media (max-width: 1000px) { .duzen { flex-direction: column; align-items: stretch; padding-right: 0; } .sag { order: -1; flex: none; width: auto; position: static; margin: 16px 20px 0; max-height: 70vh; } }
 select { font-size: 16px; padding: 8px 12px; background: #1e293b; color: #e5e7eb; border: 1px solid #334155; border-radius: 8px; }
 .izgara { max-width: 1100px; margin: 20px auto 30px; padding: 0 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 18px; }
 .kart { background: #1e293b; border-radius: 18px; padding: 18px; box-shadow: 0 2px 10px rgba(0,0,0,0.4); }
@@ -947,18 +1017,26 @@ details summary { cursor: pointer; font-weight: bold; margin: 18px 0 12px; }
 <div class="marka"><img src="logo.png" alt="WinTips"><h1>Win<span>Tips</span></h1></div>
 <p>Son güncelleme: ZAMAN</p>
 </header>
+<div class="duzen">
+<div class="sol">
 <div class="filtre">
 <select id="lig" onchange="filtrele()">
 <option>Tüm ligler</option>
 SECENEKLER
 </select>
 KUPONBUTON
+PUANSECIM
 </div>
 <div id="kupon-alani">
 KUPONLAR
 </div>
 <div class="izgara">
 KARTLAR
+</div>
+</div>
+<aside class="sag" id="puan-alani">
+PUANLAR
+</aside>
 </div>
 <script>
 function yildiz(el) {
@@ -970,6 +1048,18 @@ function kuponGoster() {
   var acik = alan.style.display === "block";
   alan.style.display = acik ? "none" : "block";
   dugme.classList.toggle("acik", !acik);
+}
+function puanSec() {
+  var secim = document.getElementById("puan-sec").value;
+  var tablolar = document.querySelectorAll(".puan-lig");
+  for (var j = 0; j < tablolar.length; j++) {
+    tablolar[j].style.display = tablolar[j].dataset.lig === secim ? "" : "none";
+  }
+  document.getElementById("puan-alani").classList.toggle("acik", secim !== "");
+}
+function puanKapat() {
+  document.getElementById("puan-sec").value = "";
+  puanSec();
 }
 function filtrele() {
   var secim = document.getElementById("lig").value;
@@ -988,7 +1078,8 @@ setInterval(filtrele, 60000);
 
 zaman = datetime.now(KARADAG).strftime("%d.%m.%Y %H:%M")
 kupon_buton = "<button id='kupon-dugme' class='kupon-buton' onclick='kuponGoster()'>Önerilen Kuponlar</button>" if kuponlar_html else ""
-sayfa = SABLON.replace("KUPONBUTON", kupon_buton).replace("ZAMAN", zaman).replace("SECENEKLER", secenekler).replace("KUPONLAR", kuponlar_html).replace("KARTLAR", kartlar)
+puan_sec = f"<select id='puan-sec' onchange='puanSec()'><option value=''>Puan Durumu</option>{puan_secenekler}</select>" if puan_icerik else ""
+sayfa = SABLON.replace("KUPONBUTON", kupon_buton).replace("PUANSECIM", puan_sec).replace("ZAMAN", zaman).replace("SECENEKLER", secenekler).replace("KUPONLAR", kuponlar_html).replace("PUANLAR", puan_icerik).replace("KARTLAR", kartlar)
 
 with open("tahmin.html", "w", encoding="utf-8") as f:
     f.write(sayfa)
