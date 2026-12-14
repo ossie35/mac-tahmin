@@ -418,9 +418,6 @@ SABLON = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>WinTips</title>
 <link rel="icon" href="logo.png">
-<link rel="manifest" href="manifest.json">
-<link rel="apple-touch-icon" href="icon-192.png">
-<meta name="theme-color" content="#1b2a4a">
 <style>
 body { margin: 0; font-family: 'Segoe UI', Arial, sans-serif; background: #eef1f5; color: #1f2937; }
 header { padding: 40px 20px 30px; text-align: center; color: white; background: linear-gradient(135deg, #1b2a4a, #2b4a7a); }
@@ -429,7 +426,11 @@ header .marka img { height: 76px; width: 76px; object-fit: contain; filter: drop
 header h1 { margin: 0; font-size: 42px; letter-spacing: 1px; }
 header h1 span { color: #f5c542; }
 header p { margin: 4px 0; color: #c9d6e8; }
-.filtre { max-width: 1100px; margin: 24px auto 0; padding: 0 20px; }
+.filtre { max-width: 1100px; margin: 24px auto 0; padding: 0 20px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.kupon-buton { font-size: 16px; padding: 8px 14px; background: #1b2a4a; color: white; border: none; border-radius: 8px; cursor: pointer; }
+.kupon-buton:hover { background: #2b4a7a; }
+.kupon-buton.acik { background: #f5c542; color: #1f2937; }
+#kupon-alani { display: none; }
 select { font-size: 16px; padding: 8px 12px; background: white; color: #1f2937; border: 1px solid #cbd5e1; border-radius: 8px; }
 .izgara { max-width: 1100px; margin: 20px auto 30px; padding: 0 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 18px; }
 .kart { background: white; border-radius: 18px; padding: 18px; box-shadow: 0 2px 10px rgba(0,0,0,0.08); }
@@ -495,12 +496,15 @@ details summary { cursor: pointer; font-weight: bold; margin: 18px 0 12px; }
 <div class="marka"><img src="logo.png" alt="WinTips"><h1>Win<span>Tips</span></h1></div>
 <p>Son güncelleme: ZAMAN</p>
 </header>
-KUPONLAR
 <div class="filtre">
 <select id="lig" onchange="filtrele()">
 <option>Tüm ligler</option>
 SECENEKLER
 </select>
+KUPONBUTON
+</div>
+<div id="kupon-alani">
+KUPONLAR
 </div>
 <div class="izgara">
 KARTLAR
@@ -508,6 +512,13 @@ KARTLAR
 <script>
 function yildiz(el) {
   el.textContent = el.textContent === '☆' ? '★' : '☆';
+}
+function kuponGoster() {
+  var alan = document.getElementById("kupon-alani");
+  var dugme = document.getElementById("kupon-dugme");
+  var acik = alan.style.display === "block";
+  alan.style.display = acik ? "none" : "block";
+  dugme.classList.toggle("acik", !acik);
 }
 function filtrele() {
   var secim = document.getElementById("lig").value;
@@ -517,17 +528,13 @@ function filtrele() {
     kartlar[i].style.display = goster ? "" : "none";
   }
 }
-if ("serviceWorker" in navigator) {
-  window.addEventListener("load", function () {
-    navigator.serviceWorker.register("sw.js");
-  });
-}
 </script>
 </body>
 </html>"""
 
 zaman = datetime.now(KARADAG).strftime("%d.%m.%Y %H:%M")
-sayfa = SABLON.replace("ZAMAN", zaman).replace("SECENEKLER", secenekler).replace("KUPONLAR", kuponlar_html).replace("KARTLAR", kartlar)
+kupon_buton = "<button id='kupon-dugme' class='kupon-buton' onclick='kuponGoster()'>Önerilen Kuponlar</button>" if kuponlar_html else ""
+sayfa = SABLON.replace("KUPONBUTON", kupon_buton).replace("ZAMAN", zaman).replace("SECENEKLER", secenekler).replace("KUPONLAR", kuponlar_html).replace("KARTLAR", kartlar)
 
 with open("tahmin.html", "w", encoding="utf-8") as f:
     f.write(sayfa)
