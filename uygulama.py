@@ -724,6 +724,9 @@ def oran_etiketi(b):
     return f"<span class='oran'>{fiyat:.2f}{yildiz}</span>"
 
 
+KISA_GUNLER = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"]
+
+
 def toplam_oran_yazisi(k):
     if any(b["sonuc"] is not None for b in k["bacaklar"]):
         return ""
@@ -741,12 +744,13 @@ def kupon_html(k):
     html = f"<div class='kupon {durum}'><div class='kupon-baslik'>{'ŞL ' if k.get('grup') == 'CL' else ''}Kupon {k['no']}<span class='rozet {durum}'>{DURUM_YAZI[durum]}</span></div>"
     for b in k["bacaklar"]:
         z = datetime.fromisoformat(b["zaman"]).astimezone(KARADAG)
-        zaman = gun_etiketi(z) + " · " + z.strftime("%H:%M")
+        zaman = z.strftime("%d.%m") + " " + KISA_GUNLER[z.weekday()] + " · " + z.strftime("%H:%M")
         skor = f" · {b['skor']}" if b.get("skor") else ""
+        oran_html = oran_etiketi(b) or "<span class='oran bos'></span>"
         html += (
             f"<div class='bacak'><div class='bilgi'><b>{b['ev']} - {b['dep']}</b><small>{zaman}{skor}</small></div>"
             f"<div class='secim-kutu'><span class='tahmin'>{b['tahmin']}</span>"
-            f"{oran_etiketi(b)}"
+            f"{oran_html}"
             f"<span class='kutu {kutu_rengi(b['yuzde'])}'>%{b['yuzde']}</span>"
             f"<span class='ikon'>{bacak_ikon(b['sonuc'])}</span></div></div>"
         )
@@ -903,11 +907,15 @@ select { font-size: 16px; padding: 8px 12px; background: #1e293b; color: #e5e7eb
 .kupon-izgara { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 18px; }
 .kupon { background: #1e293b; border-radius: 18px; padding: 18px; box-shadow: 0 2px 10px rgba(0,0,0,0.4); border-top: 5px solid #f5c542; }
 .kupon-baslik { font-weight: bold; font-size: 17px; margin-bottom: 8px; }
-.bacak { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid #334155; }
+.bacak { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid #334155; min-height: 74px; box-sizing: border-box; }
 .bilgi b { display: block; font-size: 15px; }
-.bilgi small { color: #94a3b8; font-size: 12px; }
-.secim-kutu { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.tahmin { font-weight: bold; font-size: 14px; }
+.bilgi small { display: block; color: #94a3b8; font-size: 12px; white-space: nowrap; }
+.secim-kutu { display: grid; grid-template-columns: 62px 54px 42px 20px; align-items: center; gap: 8px; white-space: nowrap; }
+.tahmin { font-weight: bold; font-size: 14px; text-align: right; }
+.secim-kutu .oran { text-align: center; padding: 5px 0; }
+.oran.bos { background: none; }
+.secim-kutu .ikon { text-align: center; }
+@media (max-width: 480px) { .secim-kutu { grid-template-columns: 54px 48px 38px 18px; gap: 5px; } }
 .kupon-toplam { margin-top: 14px; padding: 10px; border-radius: 12px; text-align: center; color: white; background: linear-gradient(135deg, #1b2a4a, #2b4a7a); }
 .kupon-toplam b { color: #f5c542; font-size: 20px; margin-left: 6px; }
 .oran { background: #273449; color: #f5c542; font-weight: bold; font-size: 14px; padding: 5px 8px; border-radius: 8px; }
