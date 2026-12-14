@@ -425,7 +425,8 @@ def fiyat_bul(olay_oran, tahmin, olay):
 
 
 PIYASA_DOSYA = "piyasa.json"
-PIYASA_ARALIK_SAAT = 12  # tüm maçların 1/X/2 oranları en fazla bu kadar saatte bir yenilenir (lig başına 1 kredi)
+PIYASA_ARALIK_SAAT = 24  # tüm maçların 1/X/2 ve alt/üst oranları en fazla bu kadar saatte bir yenilenir (lig başına 2 kredi)
+PIYASA_SURUM = 2
 PIYASA = {}
 
 
@@ -451,7 +452,70 @@ def piyasa_olayi(olay):
             return None
         fiyat = tuple(sorted(x[i] for x in hepsi)[len(hepsi) // 2] for i in range(3))
         yedek = True
-    return {"home_team": olay["home_team"], "away_team": olay["away_team"], "commence_time": olay["commence_time"], "f": list(fiyat), "yedek": yedek}
+    return {
+        "home_team": olay["home_team"],
+        "away_team": olay["away_team"],
+        "commence_time": olay["commence_time"],
+        "f": list(fiyat),
+        "yedek": yedek,
+        "t": toplam_sec(([pin] if pin else []) + siteler),
+    }
+
+
+def toplam_sec(siteler):
+    # Maçın ana alt/üst çizgisi: [çizgi, üst oranı, alt oranı]. Sadece .0 ve .5 çizgiler alınır.
+    for site in siteler:
+        adaylar = []
+        for m in site["markets"]:
+            if m["key"] != "totals":
+                continue
+            noktalar = {}
+            for x in m["outcomes"]:
+                noktalar.setdefault(x.get("point"), {})[x["name"]] = x["price"]
+            for nokta, f in noktalar.items():
+                if nokta is not None and f.get("Over") and f.get("Under") and nokta * 2 == int(nokta * 2):
+                    adaylar.append((abs(f["Over"] - f["Under"]), nokta, f["Over"], f["Under"]))
+        if adaylar:
+            return list(min(adaylar)[1:])
+    return None
+
+
+def piyasa_xg(p1, p2, hat, ust_orani, alt_orani):
+    # 1/X/2 ve alt/üst oranlarına uyan beklenen golleri (ev, deplasman) bulur
+    a, b = 1 / ust_orani, 1 / alt_orani
+    r = a / (a + b)
+    if not 0.02 < r < 0.98:
+        return None
+
+    def oran(T):
+        ust = alt = 0
+        for n in range(30):
+            q = poisson(n, T)
+            if n > hat:
+                ust += q
+            elif n < hat:
+                alt += q
+        return ust / (ust + alt)
+
+    lo, hi = 0.2, 9.0
+    for _ in range(40):
+        T = (lo + hi) / 2
+        if oran(T) < r:
+            lo = T
+        else:
+            hi = T
+    T = (lo + hi) / 2
+    hedef = p1 - p2
+    lo, hi = 0.02, 0.98
+    for _ in range(40):
+        pay = (lo + hi) / 2
+        q1, _, q2, *_ = olasiliklar(T * pay, T * (1 - pay))
+        if q1 - q2 < hedef:
+            lo = pay
+        else:
+            hi = pay
+    pay = (lo + hi) / 2
+    return T * pay, T * (1 - pay)
 
 
 def piyasayi_yukle():
@@ -464,7 +528,7 @@ def piyasayi_yukle():
         onbellek = {}
     PIYASA = onbellek.get("ligler", {})
     zaman = onbellek.get("zaman")
-    if zaman and simdi - datetime.fromisoformat(zaman) < timedelta(hours=PIYASA_ARALIK_SAAT):
+    if zaman and onbellek.get("surum") == PIYASA_SURUM and simdi - datetime.fromisoformat(zaman) < timedelta(hours=PIYASA_ARALIK_SAAT):
         print("Piyasa oranları yeni, yenilenmedi")
         return
     if os.environ.get("GITHUB_ACTIONS") and not onbellek:
@@ -480,7 +544,7 @@ def piyasayi_yukle():
         try:
             r = requests.get(
                 f"https://api.the-odds-api.com/v4/sports/{spor}/odds",
-                params={"apiKey": anahtar, "regions": "eu", "markets": "h2h", "oddsFormat": "decimal"},
+                params={"apiKey": anahtar, "regions": "eu", "markets": "h2h,totals", "oddsFormat": "decimal"},
                 timeout=30,
             )
             if r.status_code != 200:
@@ -493,7 +557,7 @@ def piyasayi_yukle():
     if yeni:
         PIYASA = {**PIYASA, **yeni}
         with open(PIYASA_DOSYA, "w", encoding="utf-8") as f:
-            json.dump({"zaman": simdi.isoformat(), "ligler": PIYASA}, f, ensure_ascii=False)
+            json.dump({"zaman": simdi.isoformat(), "surum": PIYASA_SURUM, "ligler": PIYASA}, f, ensure_ascii=False)
     print(f"Piyasa oranları güncellendi, {harcanan} kredi")
 
 
@@ -511,6 +575,7 @@ def ms_fiyati(mac, tahmin):
 
 def piyasayi_uygula(tum):
     sayac = 0
+    toplam_sayac = 0
     for m in tum:
         olay = piyasa_olayini_bul(m)
         if not olay:
@@ -519,7 +584,17 @@ def piyasayi_uygula(tum):
         t = sum(p)
         m["a"], m["b"], m["c"] = [round(100 * x / t) for x in p]
         sayac += 1
-    print(f"{sayac} maçın 1/X/2 yüzdesi bahis sitesi oranlarından alındı, {len(tum) - sayac} maç modelde kaldı")
+        if olay.get("t"):
+            try:
+                xg = piyasa_xg(p[0] / t, p[2] / t, olay["t"][0], olay["t"][1], olay["t"][2])
+                if xg:
+                    _, _, _, u15, u25, kg = olasiliklar(*xg)
+                    m["ust15"], m["ust"], m["kg"] = round(u15 * 100), round(u25 * 100), round(kg * 100)
+                    m["ev_xg"], m["dep_xg"] = xg
+                    toplam_sayac += 1
+            except Exception as hata:
+                print("Alt/üst hesabı atlandı:", hata)
+    print(f"{sayac} maçın 1/X/2 yüzdesi, {toplam_sayac} maçın alt/üst/KG yüzdesi bahis sitesi oranlarından alındı")
 
 
 def oranlari_guncelle(gecmis, tum):
@@ -741,7 +816,7 @@ def kuponlari_yaz(gecmis):
     if guncel_cl:
         html += "<h3 class='alt-baslik'>Şampiyonlar Ligi Kuponları</h3>"
         html += "<div class='kupon-izgara'>" + "".join(kupon_html(k) for k in guncel_cl) + "</div>"
-    html += "<p class='kupon-not'>Yaklaşan maçlardan seçilir, her kuponun maçları aynı gün oynanır. Kupon 1 en yüksek ihtimallidir. Maçlar bitene kadar aynı kuponlar kalır, sonuçlar otomatik işlenir. 1/X/2 yüzdeleri bahis sitesi oranlarından, diğerleri modelden hesaplanır. Kazanç garantisi yoktur.</p>"
+    html += "<p class='kupon-not'>Yaklaşan maçlardan seçilir, her kuponun maçları aynı gün oynanır. Kupon 1 en yüksek ihtimallidir. Maçlar bitene kadar aynı kuponlar kalır, sonuçlar otomatik işlenir. Yüzdeler bahis sitesi oranlarından hesaplanır, oranı bulunamayan maçlarda model kullanılır. Kazanç garantisi yoktur.</p>"
     if ORANLAR:
         html += f"<p class='kupon-not'>Oranlar Pinnacle sitesinden alınır, SBbet oranlarından farklı olabilir ve maç başlayana kadar değişir. Son güncelleme: {ORAN_ZAMAN}.</p>"
         if ORAN_YEDEK:
