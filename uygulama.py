@@ -1,4 +1,5 @@
 import difflib
+from html import escape as kacis
 import json
 import math
 import os
@@ -26,6 +27,7 @@ GUN_PENCERE = 7       # kuponlar için bugünden itibaren kaç gün ilerideki ma
 KARADAG = ZoneInfo("Europe/Podgorica")
 GECMIS_DOSYA = "kupon_gecmisi.json"
 SONUCLAR = {}
+PERF = ""
 
 LIGLER = {
     "PL": "Premier Lig",
@@ -185,6 +187,13 @@ def lig_maclari(kod):
         s = (yedik[t] + K * ort_takim) / (oynadi[t] + K) / ort_takim
         guc[t] = (h, s)
 
+    form = {}
+    for m in sorted(biten, key=lambda x: x["utcDate"]):
+        eg = m["score"]["fullTime"]["home"]
+        dg = m["score"]["fullTime"]["away"]
+        for takim_, a_, b_ in [(m["homeTeam"]["name"], eg, dg), (m["awayTeam"]["name"], dg, eg)]:
+            form.setdefault(takim_, []).append("G" if a_ > b_ else ("B" if a_ == b_ else "M"))
+
     sonuc = []
     simdi_utc = datetime.now(ZoneInfo("UTC"))
     gelecek = [m for m in maclar if m["status"] in ("TIMED", "SCHEDULED") and datetime.fromisoformat(m["utcDate"]) > simdi_utc][:10]
@@ -209,6 +218,8 @@ def lig_maclari(kod):
             "ust15": round(ust15 * 100),
             "ust": round(ust * 100),
             "kg": round(kg * 100),
+            "form_ev": "".join(form.get(ev, [])[-5:]),
+            "form_dep": "".join(form.get(dep, [])[-5:]),
             "ev_xg": ev_xg,
             "dep_xg": dep_xg,
         })
@@ -257,13 +268,252 @@ def kart_yap(s):
     saat = s["zaman"].strftime("%H:%M")
     gun = gun_etiketi(s["zaman"])
     bayrak = f"https://flagcdn.com/w40/{s['bayrak']}.png"
-    kart = f"<div class='kart' data-lig='{s['lig']}' data-bas='{int(s['zaman'].timestamp() * 1000)}'>"
-    kart += f"<div class='ust'><span class='lig'><img src='{bayrak}' alt=''>{s['lig']}</span><span class='yildiz' onclick='yildiz(this)'>☆</span></div>"
-    kart += f"<div class='orta'>{takim_blogu(s['ev'])}<div class='saat'><span class='gun'>{gun}</span><b>{saat}</b><small>vs</small></div>{takim_blogu(s['dep'])}</div>"
-    kart += sonuc_kutulari(s["a"], s["b"], s["c"])
-    kart += market_kutulari([("1,5 ÜST", s["ust15"]), ("2,5 ÜST", s["ust"]), ("KG VAR", s["kg"])])
-    kart += "</div>\n"
-    return kart
+    en = en_iyi(s)
+    gol25 = max([("2,5 Üst", s["ust"]), ("2,5 Alt", 100 - s["ust"])], key=lambda x: x[1])
+    secimler = [en["ms"], gol25, en["kg"]]
+    en_iyi_secim = max(secimler, key=lambda x: x[1])
+    sonuclar = [s["a"], s["b"], s["c"]]
+    en_yuksek = sonuclar.index(max(sonuclar))
+    uc = "".join(f"<span class='kt{' yes' if i == en_yuksek else ''}'>%{v}</span>" for i, v in enumerate(sonuclar))
+    ad_ev = kacis(ad(s["ev"]))
+    ad_dep = kacis(ad(s["dep"]))
+    ara = kacis((s["ev"]["name"] + " " + ad(s["ev"]) + " " + s["dep"]["name"] + " " + ad(s["dep"])).lower(), quote=True)
+
+    def tip(secim):
+        etiket, y = secim
+        vurgu = " yes" if secim == en_iyi_secim else ""
+        return f"<div class='tip'><span class='kt{vurgu}'>%{y}</span><small>{etiket}</small></div>"
+
+    satir = f"<div class='satir' data-id='{s['id']}' tabindex='0' role='button' data-lig='{s['lig']}' data-bas='{int(s['zaman'].timestamp() * 1000)}' data-gun='{s['zaman'].date().isoformat()}' data-ara='{ara}'>"
+    satir += f"<div class='tarih'><b>{saat}</b><small>{gun}</small></div>"
+    satir += (
+        f"<div class='mac'><div class='takimlar'><span class='ev'>{ad_ev}</span><img src='{s['ev'].get('crest', '')}' alt=''>"
+        f"<span class='vs'>vs</span><img src='{s['dep'].get('crest', '')}' alt=''><span class='dep'>{ad_dep}</span></div>"
+        f"<small class='lg'><img src='{bayrak}' alt=''>{s['lig']}</small></div>"
+    )
+    satir += f"<div class='uc-kolon'>{uc}</div>"
+    satir += tip(en["ms"]) + tip(gol25) + tip(en["kg"])
+    satir += f"<div class='tip'><span class='kt yes'>{en_iyi_secim[0]}</span></div>"
+    satir += f"<b class='guven'>%{en_iyi_secim[1]}</b>"
+    return satir + "</div>\n"
+
+
+def form_yazisi(dizi):
+    # G yeşil, M kırmızı, B sarı (amber)
+    if not dizi:
+        return "-"
+    return "-".join(f"<span class='f-{h}'>{h}</span>" for h in dizi)
+
+
+def olasi_skor(ev_xg, dep_xg):
+    en, en_p = (1, 1), -1
+    for e in range(7):
+        for d in range(7):
+            p = poisson(e, ev_xg) * poisson(d, dep_xg)
+            if p > en_p:
+                en, en_p = (e, d), p
+    return en
+
+
+def virgul(x):
+    return f"{x:.1f}".replace(".", ",")
+
+
+def amblem(takim):
+    kisa = kacis(ad(takim)[:3].upper())
+    if takim.get("crest"):
+        return f"<img src='{takim['crest']}' alt='{kisa}' width='46' height='46' style='object-fit:contain'>"
+    return f"<b>{kisa}</b>"
+
+
+STADYUM_ADI = {
+    # Premier Lig
+    "Arsenal": "Emirates Stadium", "Aston Villa": "Villa Park", "Bournemouth": "Dean Court",
+    "Brentford": "Gtech Community Stadium", "Brighton": "Falmer Stadium", "Burnley": "Turf Moor",
+    "Chelsea": "Stamford Bridge (stadium)", "Crystal Palace": "Selhurst Park", "Everton": "Everton Stadium",
+    "Fulham": "Craven Cottage", "Leeds United": "Elland Road", "Liverpool": "Anfield",
+    "Manchester City": "Etihad Stadium (Manchester)", "Manchester United": "Old Trafford",
+    "Newcastle United": "St James' Park", "Nottingham Forest": "City Ground", "Sunderland": "Stadium of Light",
+    "Tottenham Hotspur": "Tottenham Hotspur Stadium", "Spurs": "Tottenham Hotspur Stadium",
+    "West Ham United": "London Stadium", "Wolverhampton Wanderers": "Molineux Stadium", "Wolves": "Molineux Stadium",
+    "Leicester City": "King Power Stadium", "Southampton": "St Mary's Stadium", "Ipswich Town": "Portman Road",
+    # La Liga
+    "Real Madrid": "Santiago Bernabéu Stadium", "Barcelona": "Camp Nou", "Atletico Madrid": "Metropolitano Stadium",
+    "Atletico de Madrid": "Metropolitano Stadium", "Sevilla": "Ramón Sánchez Pizjuán Stadium",
+    "Real Betis": "Estadio Benito Villamarín", "Real Sociedad": "Anoeta Stadium", "Villarreal": "Estadio de la Cerámica",
+    "Athletic Club": "San Mamés Stadium", "Athletic Bilbao": "San Mamés Stadium", "Valencia": "Mestalla Stadium",
+    "Celta": "Estadio de Balaídos", "Getafe": "Coliseum Alfonso Pérez", "Osasuna": "El Sadar Stadium",
+    "Rayo Vallecano": "Estadio de Vallecas", "Mallorca": "Estadi Mallorca Son Moix", "Girona": "Montilivi Stadium",
+    "Alaves": "Mendizorrotza Stadium", "Espanyol": "RCDE Stadium", "Levante": "Ciutat de València Stadium",
+    "Elche": "Estadio Martínez Valero", "Real Oviedo": "Estadio Carlos Tartiere", "Las Palmas": "Estadio de Gran Canaria",
+    # Serie A
+    "Internazionale": "San Siro", "Inter": "San Siro", "Milan": "San Siro", "Juventus": "Allianz Stadium (Turin)",
+    "Napoli": "Stadio Diego Armando Maradona", "Roma": "Stadio Olimpico", "Lazio": "Stadio Olimpico",
+    "Atalanta": "Gewiss Stadium", "Fiorentina": "Stadio Artemio Franchi (Florence)", "Bologna": "Stadio Renato Dall'Ara",
+    "Torino": "Stadio Olimpico Grande Torino", "Udinese": "Bluenergy Stadium", "Genoa": "Stadio Luigi Ferraris",
+    "Cagliari": "Unipol Domus", "Parma": "Stadio Ennio Tardini", "Como": "Stadio Giuseppe Sinigaglia",
+    "Lecce": "Stadio Via del Mare", "Verona": "Stadio Marcantonio Bentegodi", "Sassuolo": "Mapei Stadium – Città del Tricolore",
+    "Cremonese": "Stadio Giovanni Zini", "Pisa": "Arena Garibaldi – Stadio Romeo Anconetani",
+    # Bundesliga
+    "Bayern Munchen": "Allianz Arena", "Bayern Munich": "Allianz Arena", "Borussia Dortmund": "Westfalenstadion",
+    "Bayer Leverkusen": "BayArena", "RB Leipzig": "Red Bull Arena (Leipzig)", "Eintracht Frankfurt": "Deutsche Bank Park",
+    "Stuttgart": "MHPArena", "Freiburg": "Europa-Park Stadion", "Wolfsburg": "Volkswagen Arena",
+    "Borussia Monchengladbach": "Borussia-Park", "Mainz": "Mewa Arena", "Hoffenheim": "PreZero Arena",
+    "Augsburg": "WWK Arena", "Union Berlin": "Stadion An der Alten Försterei", "Werder Bremen": "Weserstadion",
+    "Heidenheim": "Voith-Arena", "St Pauli": "Millerntor-Stadion", "Koln": "RheinEnergieStadion",
+    "Hamburger": "Volksparkstadion", "Hamburg": "Volksparkstadion",
+    # Süper Lig
+    "Galatasaray": "RAMS Park", "Fenerbahce": "Şükrü Saracoğlu Stadium", "Besiktas": "Beşiktaş Stadium",
+    "Trabzonspor": "Papara Park", "Basaksehir": "Başakşehir Fatih Terim Stadium", "Konyaspor": "Konya Metropolitan Municipality Stadium",
+    "Samsunspor": "Samsun Yeni 19 Mayıs Stadium", "Antalyaspor": "Antalya Stadium", "Kasimpasa": "Recep Tayyip Erdoğan Stadium",
+    "Goztepe": "Gürsel Aksel Stadium", "Alanyaspor": "Bahçeşehir Okulları Stadium", "Rizespor": "Çaykur Didi Stadium",
+    "Kayserispor": "Kadir Has Stadium", "Gaziantep": "Kalyon Stadium", "Kocaelispor": "Kocaeli Stadium",
+    "Genclerbirligi": "Eryaman Stadium", "Eyupspor": "Eyüpspor Stadium",
+    # Şampiyonlar Ligi'ndeki diğer takımlar
+    "Paris Saint Germain": "Parc des Princes", "PSG": "Parc des Princes", "Marseille": "Stade Vélodrome",
+    "Monaco": "Stade Louis II", "Lille": "Stade Pierre-Mauroy", "Lyon": "Groupama Stadium",
+    "Benfica": "Estádio da Luz", "Porto": "Estádio do Dragão", "Sporting CP": "Estádio José Alvalade",
+    "Ajax": "Johan Cruyff Arena", "PSV": "Philips Stadion", "Feyenoord": "De Kuip",
+    "Celtic": "Celtic Park", "Rangers": "Ibrox Stadium", "Club Brugge": "Jan Breydel Stadium",
+    "Union Saint-Gilloise": "Stade Joseph Marien", "Anderlecht": "Lotto Park", "Salzburg": "Red Bull Arena (Salzburg)",
+    "Copenhagen": "Parken Stadium", "Bodo Glimt": "Aspmyra Stadion", "Qarabag": "Azersun Arena",
+    "Olympiacos": "Karaiskakis Stadium", "PAOK": "Toumba Stadium", "Slavia Praha": "Fortuna Arena",
+    "Young Boys": "Wankdorf Stadium", "Dinamo Zagreb": "Stadion Maksimir", "Crvena Zvezda": "Rajko Mitić Stadium",
+    "Red Star Belgrade": "Rajko Mitić Stadium", "Pafos": "Stelios Kyriakides Stadium", "Kairat": "Central Stadium (Almaty)",
+    "Shakhtar Donetsk": "Arena Lviv", "Sturm Graz": "Merkur Arena", "Sparta Praha": "Generali Česká pojišťovna Arena",
+}
+STADYUM_DOSYA = "stadyum.json"
+STADYUM_ONBELLEK = None
+STAD_NORM = None
+
+
+def stadyum_adres(takim):
+    # Takım adından stadyumun Wikipedia sayfa başlığını bulur
+    global STAD_NORM
+    if STAD_NORM is None:
+        STAD_NORM = {ad_sade(k): v for k, v in STADYUM_ADI.items()}
+    adaylar = [a for a in (ad_sade(takim.get("name", "")), ad_sade(takim.get("shortName") or "")) if a]
+    for a in adaylar:
+        if a in STAD_NORM:
+            return STAD_NORM[a]
+    en, en_puan = None, 0
+    for a in adaylar:
+        for k, v in STAD_NORM.items():
+            p = ad_benzerlik(a, k)
+            if p > en_puan:
+                en, en_puan = v, p
+    return en if en_puan >= 0.85 else None
+
+
+def stadyum_gorseli(takim):
+    # Stadyum fotoğrafını Wikipedia'dan alır, stadyum.json'a kaydeder. Bulamazsa boş döner.
+    global STADYUM_ONBELLEK
+    baslik = stadyum_adres(takim)
+    if not baslik:
+        return ""
+    if STADYUM_ONBELLEK is None:
+        try:
+            with open(STADYUM_DOSYA, encoding="utf-8") as f:
+                STADYUM_ONBELLEK = json.load(f)
+        except (FileNotFoundError, ValueError):
+            STADYUM_ONBELLEK = {}
+    if baslik in STADYUM_ONBELLEK:
+        return STADYUM_ONBELLEK[baslik]
+    url = ""
+    try:
+        r = requests.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={"action": "query", "titles": baslik, "prop": "pageimages", "format": "json", "pithumbsize": 1280, "redirects": 1},
+            headers={"User-Agent": "WinTips/1.0 (mac tahmin uygulamasi)"},
+            timeout=20,
+        )
+        if r.status_code != 200:
+            return ""
+        for sayfa in r.json().get("query", {}).get("pages", {}).values():
+            url = (sayfa.get("thumbnail") or {}).get("source", "")
+    except Exception as hata:
+        print("Stadyum görseli alınamadı:", baslik, hata)
+        return ""
+    STADYUM_ONBELLEK[baslik] = url
+    with open(STADYUM_DOSYA, "w", encoding="utf-8") as f:
+        json.dump(STADYUM_ONBELLEK, f, ensure_ascii=False, indent=1)
+    return url
+
+
+def detay_kart(s):
+    en = en_iyi(s)
+    gol25 = max([("2,5 Üst", s["ust"]), ("2,5 Alt", 100 - s["ust"])], key=lambda x: x[1])
+    secimler = [("ms", en["ms"], "MAÇ SONUCU"), ("gol", gol25, "TOPLAM GOL"), ("kg", en["kg"], "KARŞILIKLI GOL")]
+    guven = max(x[1][1] for x in secimler)
+    seviye = "YÜKSEK" if guven >= 70 else ("ORTA" if guven >= 55 else "DÜŞÜK")
+    sonuclar = [s["a"], s["b"], s["c"]]
+    bugun = datetime.now(KARADAG).date()
+    gun = "BUGÜN" if s["zaman"].date() == bugun else gun_etiketi(s["zaman"]).upper()
+    saat = s["zaman"].strftime("%H:%M")
+    ad_ev = kacis(ad(s["ev"]))
+    ad_dep = kacis(ad(s["dep"]))
+    ev_xg, dep_xg = s.get("ev_xg", 1.4), s.get("dep_xg", 1.1)
+    sk_e, sk_d = olasi_skor(ev_xg, dep_xg)
+    stad_url = stadyum_gorseli(s["ev"])
+    stil = ""
+    if stad_url:
+        stil = " style=\"--stadyum:url('" + kacis(stad_url, quote=True) + "')\""
+
+    h = f"<article class='hero-match-card'{stil}><div class='hero-spotlight'></div>"
+    h += (
+        "<header class='hero-topbar'><div class='hero-badge-group'><span class='neon-dot'></span>"
+        "<div class='hero-title-wrap'><h2>MAÇ ANALİZİ</h2><p>YAPAY ZEKA TAHMİNİ • ORANLAR</p></div></div>"
+        f"<span class='live-status-pill'>● %{guven} AI GÜVEN</span></header>"
+    )
+    h += "<div class='hero-stage'>"
+    h += f"<div class='team-showcase'><div class='team-emblem-box'>{amblem(s['ev'])}</div><div><h3>{ad_ev}</h3><span class='team-sub-role'>Ev Sahibi</span></div></div>"
+    h += (
+        "<div class='center-prediction-hub'><span class='ai-chip'>AI TAHMİNİ</span><div class='vs-row'><span class='vs-text'>VS</span></div>"
+        f"<div class='match-meta-info'>{gun} {saat} • {kacis(s['lig']).upper()}</div><div class='match-stadium-info'>Karadağ saati</div>"
+        "<div class='ai-outcome-box'><div class='ai-outcome-label'>EN OLASI SKOR</div>"
+        f"<div class='ai-predicted-score'>{sk_e} - {sk_d}</div>"
+        f"<div class='prob-split-text'>{ad_ev.upper()} %{s['a']} &nbsp;|&nbsp; BERABERLİK %{s['b']} &nbsp;|&nbsp; {ad_dep.upper()} %{s['c']}</div>"
+        f"<div class='confidence-header'>AI GÜVEN SKORU: %{guven} • {seviye} OLASILIK</div>"
+        f"<div class='confidence-track'><div class='confidence-bar' style='width:{guven}%'></div></div></div></div>"
+    )
+    h += f"<div class='team-showcase'><div class='team-emblem-box'>{amblem(s['dep'])}</div><div><h3>{ad_dep}</h3><span class='team-sub-role'>Deplasman</span></div></div></div>"
+
+    def ozet(takim, form, yuzde, xg, kazanir):
+        renk = "neon" if kazanir else "danger"
+        return (
+            f"<div class='glass-subcard'><div class='subcard-team-header'><span class='mini-amblem'>{amblem(takim)}</span><span>{kacis(ad(takim))}</span></div>"
+            f"<div class='stat-line'><span class='stat-key'>SON FORM:</span><span class='stat-val'>{form_yazisi(form)}</span></div>"
+            f"<div class='stat-line'><span class='stat-key'>KAZANMA İHTİMALİ:</span><span class='stat-val {renk}'>%{yuzde}</span></div>"
+            f"<div class='stat-line'><span class='stat-key'>BEKLENEN GOL:</span><span class='stat-val'>{virgul(xg)}</span></div></div>"
+        )
+
+    h += "<div class='hero-bottom-grid'>"
+    h += ozet(s["ev"], s.get("form_ev", ""), s["a"], ev_xg, s["a"] >= s["c"])
+    h += "<div class='bets-center-card'><div class='bets-title'>ÖNERİLEN EN İYİ TAHMİNLER</div><div class='odds-row'>"
+    ilk_yazi = ""
+    for i, (grup, (etiket, y), baslik) in enumerate(secimler):
+        tahmini = True
+        oran = round(100 / max(y, 1), 2)
+        if grup == "ms":
+            fiyat = ms_fiyati(s, etiket)
+            if fiyat:
+                oran, tahmini = fiyat[0], False
+        yazi = f"{etiket} @ {oran:.2f}" + ("*" if tahmini else "")
+        if i == 0:
+            ilk_yazi = yazi
+        alt = f"%{y} olasılık" if grup != "gol" else f"Beklenen toplam gol {virgul(ev_xg + dep_xg)}"
+        sec = " selected" if i == 0 else ""
+        h += (
+            f"<button type='button' class='odd-btn{sec}' data-id='{s['id']}' data-grup='{grup}' data-pick='{etiket}' data-oran='{oran:.2f}' data-yazi='{yazi}' "
+            f"data-ev='{ad_ev}' data-dep='{ad_dep}' data-bas='{int(s['zaman'].timestamp() * 1000)}'>"
+            f"<span class='odd-btn-label'>{baslik}</span><span class='odd-btn-val'>{yazi}</span><span class='odd-btn-sub'>{alt}</span></button>"
+        )
+    h += f"</div><button type='button' class='cta-predict-btn'>TAHMİNİ KUPONA EKLE ({ilk_yazi})</button>"
+    if "*" in ilk_yazi or True:
+        h += "<p class='mk-not'>* işaretli oranlar tahminidir (yüzdeden hesaplandı), bahis sitesi oranı değildir.</p>"
+    h += "</div>"
+    h += ozet(s["dep"], s.get("form_dep", ""), s["c"], dep_xg, s["c"] > s["a"])
+    return h + "</div></article>"
 
 
 def en_iyi(s):
@@ -913,7 +1163,8 @@ def kuponlari_yaz(gecmis):
         if ORAN_YEDEK:
             html += "<p class='kupon-not'>* işaretli oranlar Pinnacle'da bulunamadığı için diğer sitelerin ortası alınmıştır.</p>"
     html += "</div>"
-    html += performans_html(kuponlar)
+    global PERF
+    PERF = performans_html(kuponlar)
     if eski:
         html += "<div class='kuponlar'><details><summary>Geçmiş kuponlar</summary><div class='kupon-izgara'>"
         html += "".join(kupon_html(k) for k in eski) + "</div></details></div>"
@@ -988,8 +1239,8 @@ def puan_html(puanlar):
         tablolar = puanlar.get(kod)
         if not tablolar:
             continue
-        html += f"<div class='puan-lig' data-lig='{ad_lig}' style='display:none'>"
-        html += f"<div class='puan-baslik'><b>{ad_lig}</b><button class='puan-kapat' onclick='puanKapat()'>✕</button></div>"
+        html += f"<div class='puan-lig' data-lig='{ad_lig}'>"
+        html += f"<div class='puan-baslik'><b>{ad_lig}</b></div>"
         for t in tablolar:
             if len(tablolar) > 1 and t.get("group"):
                 html += f"<div class='puan-grup'>{t['group'].replace('_', ' ')}</div>"
@@ -1047,168 +1298,510 @@ SABLON = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>WinTips</title>
 <link rel="icon" href="logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Exo+2:wght@500;700;800&family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
 <style>
-body { margin: 0; font-family: 'Segoe UI', Arial, sans-serif; background: #0f172a; color: #e5e7eb; }
-header { padding: 40px 20px 30px; text-align: center; color: white; background: linear-gradient(135deg, #1b2a4a, #2b4a7a); }
-header .marka { display: flex; align-items: center; justify-content: center; gap: 14px; margin-bottom: 10px; }
-header .marka img { height: 76px; width: 76px; object-fit: contain; filter: drop-shadow(0 2px 8px rgba(0,0,0,0.4)); }
-header h1 { margin: 0; font-size: 42px; letter-spacing: 1px; }
-header h1 span { color: #f5c542; }
-header p { margin: 4px 0; color: #c9d6e8; }
-.filtre { max-width: 1100px; margin: 24px auto 0; padding: 0 20px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.kupon-buton { font-size: 16px; padding: 8px 14px; background: #2b4a7a; color: white; border: none; border-radius: 8px; cursor: pointer; }
-.kupon-buton:hover { background: #3b5f94; }
-.kupon-buton.acik { background: #f5c542; color: #1f2937; }
-#kupon-alani { display: none; }
-.duzen { display: flex; justify-content: center; align-items: flex-start; gap: 20px; max-width: 1500px; margin: 0 auto; padding-right: 20px; box-sizing: border-box; }
-.sol { flex: 0 1 1100px; min-width: 0; }
-.sag { display: none; flex: 0 0 360px; width: 360px; position: sticky; top: 16px; margin-top: 24px; max-height: calc(100vh - 32px); overflow-y: auto; background: #1e293b; border-radius: 18px; padding: 14px; box-sizing: border-box; box-shadow: 0 2px 10px rgba(0,0,0,0.4); }
-.sag.acik { display: block; }
-.puan-baslik { display: flex; justify-content: space-between; align-items: center; font-size: 18px; }
-.puan-kapat { background: none; border: none; color: #94a3b8; font-size: 18px; cursor: pointer; }
-.puan-kapat:hover { color: white; }
-.puan-grup { margin-top: 10px; color: #f5c542; font-size: 13px; font-weight: 600; }
-.tablo.puan-tablo { margin-top: 8px; table-layout: fixed; background: #273449; }
-.tablo.puan-tablo th, .tablo.puan-tablo td { padding: 6px 3px; font-size: 12px; }
-.tablo.puan-tablo td.pt-takim { text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.puan-tablo img { width: 16px; height: 16px; object-fit: contain; vertical-align: middle; margin-right: 6px; }
-@media (max-width: 1000px) { .duzen { flex-direction: column; align-items: stretch; padding-right: 0; } .sag { order: -1; flex: none; width: auto; position: static; margin: 16px 20px 0; max-height: 70vh; } }
-select { font-size: 16px; padding: 8px 12px; background: #1e293b; color: #e5e7eb; border: 1px solid #334155; border-radius: 8px; }
-.izgara { max-width: 1100px; margin: 20px auto 30px; padding: 0 20px; display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 18px; }
-.kart { background: #1e293b; border-radius: 18px; padding: 18px; box-shadow: 0 2px 10px rgba(0,0,0,0.4); }
-.ust { display: flex; justify-content: space-between; align-items: center; font-size: 15px; font-weight: 600; margin-bottom: 14px; }
-.lig img { width: 24px; height: 16px; object-fit: cover; border-radius: 2px; vertical-align: middle; margin-right: 8px; }
-.yildiz { cursor: pointer; font-size: 20px; color: #9ca3af; }
-.yildiz:hover { color: #f5c542; }
-.orta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
-.takim { flex: 1; text-align: center; font-weight: bold; font-size: 17px; }
-.takim img { width: 56px; height: 56px; object-fit: contain; display: block; margin: 0 auto 8px; }
-.saat { text-align: center; white-space: nowrap; }
-.saat .gun { display: block; font-size: 14px; color: #94a3b8; margin-bottom: 2px; }
-.saat b { font-size: 22px; }
-.saat small { display: block; font-size: 15px; color: #94a3b8; margin-top: 6px; }
-.sonuc, .marketler { display: flex; gap: 10px; }
-.sonuc { margin-bottom: 4px; }
-.marketler { margin-top: 14px; gap: 12px; }
-.sutun { flex: 1; }
-.etiket { text-align: center; color: #94a3b8; font-weight: 600; font-size: 14px; margin-bottom: 4px; }
-.panel { background: #273449; border-radius: 12px; padding: 8px 6px 6px; }
-.panel .etiket { font-size: 12px; color: #94a3b8; margin-bottom: 6px; }
-.kutu { text-align: center; color: white; font-weight: bold; border-radius: 10px; padding: 6px 0; font-size: 15px; }
-.kutu.buyuk { padding: 10px 0; font-size: 18px; }
-.cift { display: flex; gap: 4px; }
-.cift .kutu { flex: 1; }
-.yesil { background: #22b14c; }
-.sari { background: #ffc90e; color: #1f2937; }
-.kirmizi { background: #ed1c24; }
-.kuponlar { max-width: 1100px; margin: 24px auto 0; padding: 0 20px; }
-.kuponlar h2 { margin: 0 0 12px; font-size: 22px; }
-.kupon-izgara { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 18px; }
-.kupon { background: #1e293b; border-radius: 18px; padding: 18px; box-shadow: 0 2px 10px rgba(0,0,0,0.4); border-top: 5px solid #f5c542; }
-.kupon-baslik { font-weight: bold; font-size: 17px; margin-bottom: 8px; }
-.bacak { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid #334155; min-height: 74px; box-sizing: border-box; }
+:root { --bg: #04070d; --panel: #0a1119; --panel2: #101a25; --cizgi: #16262b; --yesil: #22e06f; --yesil-koyu: #12994a; --gri: #2a2f36; --yazi: #e6edf3; --soluk: #7d8793; --kirmizi: #e23b45; --sari: #e8b923; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: 'Segoe UI', Arial, sans-serif; color: var(--yazi); background-color: var(--bg); background-image: radial-gradient(900px 420px at 70% -80px, rgba(20,160,140,0.22), transparent 70%), radial-gradient(700px 400px at 0% 100%, rgba(34,224,111,0.07), transparent 70%); background-attachment: fixed; min-height: 100vh; }
+h1, h2, h3, .baslik-font { font-family: 'Exo 2', 'Segoe UI', sans-serif; }
+.uygulama { display: flex; gap: 18px; padding: 18px; min-height: 100vh; }
+
+/* sol menu */
+.yan { flex: 0 0 210px; position: sticky; top: 18px; align-self: flex-start; height: calc(100vh - 36px); background: var(--panel); border: 1px solid var(--cizgi); border-radius: 22px; padding: 16px 14px; display: flex; flex-direction: column; box-shadow: 0 0 30px rgba(20,160,140,0.08); }
+.logo { display: flex; align-items: center; gap: 10px; padding: 6px 6px 18px; border-bottom: 1px solid var(--cizgi); margin-bottom: 14px; }
+.logo img { width: 44px; height: 44px; object-fit: contain; }
+.logo span { font-family: 'Exo 2', sans-serif; font-weight: 800; font-size: 26px; letter-spacing: 0.5px; }
+.logo span b { color: var(--yesil); }
+.menu { display: flex; flex-direction: column; gap: 6px; }
+.menu button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 14px; background: none; border: 1px solid transparent; border-radius: 12px; color: #aab4be; font-size: 15px; cursor: pointer; text-align: left; font-family: inherit; }
+.menu button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.menu button:hover { color: white; background: var(--panel2); }
+.menu button.aktif { color: white; border-color: var(--yesil); background: rgba(34,224,111,0.08); box-shadow: 0 0 14px rgba(34,224,111,0.25); }
+.yan-alt { margin-top: auto; font-size: 12px; color: var(--soluk); padding: 10px 6px 0; border-top: 1px solid var(--cizgi); }
+
+/* ana alan */
+.ana { flex: 1; min-width: 0; max-width: 1200px; margin: 0 auto; }
+.ust-bar { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-bottom: 18px; }
+.ara { flex: 0 1 330px; display: flex; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--cizgi); border-radius: 12px; padding: 0 12px; }
+.ara svg { width: 18px; height: 18px; fill: none; stroke: var(--soluk); stroke-width: 2; stroke-linecap: round; }
+.ara input { flex: 1; background: none; border: none; outline: none; color: var(--yazi); font-size: 14px; padding: 11px 0; font-family: inherit; min-width: 0; }
+.guncelleme { color: var(--soluk); font-size: 12px; text-align: right; }
+
+/* tarih seridi */
+.gun-seridi { display: flex; gap: 10px; overflow-x: auto; padding: 4px 2px 12px; margin-bottom: 6px; scrollbar-width: thin; }
+.gun { flex: none; padding: 9px 22px; border-radius: 999px; background: var(--panel); border: 1px solid var(--cizgi); color: var(--soluk); font-size: 14px; cursor: pointer; font-family: inherit; }
+.gun:hover { color: white; }
+.gun.aktif { color: white; font-weight: 700; border-color: var(--yesil); box-shadow: 0 0 16px rgba(34,224,111,0.45), inset 0 0 10px rgba(34,224,111,0.15); background: #07140f; }
+
+/* 3 buyuk kart */
+.kartlar3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin: 10px 0 26px; }
+.kart3 { position: relative; padding: 18px 12px 16px; text-align: center; border-radius: 18px; cursor: pointer; color: white; border: 1px solid transparent; font-family: inherit; overflow: hidden; }
+.kart3 h2 { margin: 0 0 10px; font-size: 26px; letter-spacing: 2px; text-transform: uppercase; }
+.kart3 .altyazi { display: block; font-size: 15px; margin-top: 8px; }
+.sekil { width: 58px; height: 64px; margin: 0 auto; display: flex; align-items: center; justify-content: center; clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
+.sekil svg { width: 28px; height: 28px; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.k-mavi { background: linear-gradient(180deg, #0d1424, #0a1020); border-color: #1f2a55; border-bottom: 3px dashed #3b4fd0; }
+.k-mavi .sekil { background: #1a2350; } .k-mavi svg { stroke: #8fa2ff; }
+.k-mor { background: linear-gradient(180deg, #1c0d22, #12091a); border-color: #4a1a55; border-bottom: 3px dashed #c026d3; }
+.k-mor .sekil { background: #3a1445; } .k-mor svg { stroke: #e879f9; }
+.k-yesil { background: linear-gradient(180deg, #0a1e1e, #08161a); border-color: #145a4f; border-bottom: 3px dashed #14b8a6; }
+.k-yesil .sekil { background: #0f3b36; } .k-yesil svg { stroke: #2dd4bf; }
+.kart3.secili { box-shadow: 0 0 22px rgba(34,224,111,0.35); border-color: var(--yesil); }
+
+/* gorunumler */
+.gorunum { display: none; }
+.gorunum.acik { display: block; }
+.bolum-baslik { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 14px; }
+.bolum-baslik h2 { margin: 0; font-size: 26px; letter-spacing: 1px; }
+select { font-size: 14px; padding: 9px 12px; background: var(--panel); color: var(--yazi); border: 1px solid var(--cizgi); border-radius: 10px; font-family: inherit; }
+
+/* mac tablosu */
+.tablo-kap { background: var(--panel); border: 1px solid var(--cizgi); border-radius: 18px; padding: 8px 12px 12px; overflow-x: auto; }
+.tablo-ic { min-width: 880px; }
+.bas, .satir { display: grid; grid-template-columns: 84px minmax(260px, 1fr) 176px 76px 76px 76px 96px 60px; align-items: center; gap: 8px; }
+.bas { padding: 12px 10px; color: #cbd5df; font-size: 13px; font-weight: 600; text-align: center; border-bottom: 1px solid var(--cizgi); }
+.bas .sol-hiza { text-align: left; }
+.uc-kolon { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.satir { padding: 12px 10px 22px; margin-top: 8px; border-radius: 12px; background: var(--panel2); border: 1px solid #142029; }
+.satir:hover { border-color: rgba(34,224,111,0.45); background: #0c1b19; }
+.tarih { text-align: center; line-height: 1.25; }
+.tarih b { font-size: 15px; display: block; }
+.tarih small { color: var(--soluk); font-size: 11px; }
+.mac { text-align: center; }
+.takimlar { display: grid; grid-template-columns: 1fr 28px 30px 28px 1fr; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+.takimlar .ev { text-align: right; }
+.takimlar .dep { text-align: left; }
+.takimlar img { width: 26px; height: 26px; object-fit: contain; }
+.takimlar .vs { color: var(--soluk); font-size: 11px; font-weight: 400; text-align: center; }
+.mac small.lg { display: inline-flex; align-items: center; gap: 6px; margin-top: 5px; color: var(--soluk); font-size: 11px; }
+.mac small.lg img { width: 16px; height: 11px; object-fit: cover; border-radius: 2px; }
+.kt { display: block; text-align: center; padding: 6px 0; border-radius: 6px; background: var(--gri); color: #d4dbe2; font-size: 13px; font-weight: 600; }
+.kt.yes { background: var(--yesil-koyu); color: white; box-shadow: 0 0 10px rgba(34,224,111,0.3); }
+.tip { text-align: center; position: relative; }
+.tip small { position: absolute; left: 0; right: 0; top: 100%; margin-top: 3px; color: var(--soluk); font-size: 10px; white-space: nowrap; }
+.guven { display: block; text-align: center; font-size: 13px; color: var(--yesil); }
+.bos-mesaj { display: none; text-align: center; color: var(--soluk); padding: 34px 0; }
+
+/* kuponlar */
+.kuponlar h2, .performans h2 { margin: 0 0 12px; font-size: 24px; letter-spacing: 1px; }
+.kuponlar h2 small { font-size: 12px; font-weight: normal; color: var(--soluk); margin-left: 8px; font-family: 'Segoe UI', sans-serif; letter-spacing: 0; }
+.kupon-izgara { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 18px; }
+.kupon { background: var(--panel); border: 1px solid var(--cizgi); border-top: 3px solid var(--yesil); border-radius: 18px; padding: 18px; }
+.kupon.tuttu { border-top-color: var(--yesil); }
+.kupon.tutmadi { border-top-color: var(--kirmizi); }
+.kupon.bekliyor { border-top-color: #c026d3; }
+.kupon-baslik { font-family: 'Exo 2', sans-serif; font-weight: 700; font-size: 18px; margin-bottom: 8px; }
+.rozet { float: right; font-family: 'Segoe UI', sans-serif; font-size: 12px; padding: 3px 10px; border-radius: 10px; color: white; background: #3b4350; font-weight: 400; }
+.rozet.tuttu { background: var(--yesil-koyu); }
+.rozet.tutmadi { background: var(--kirmizi); }
+.bacak { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--cizgi); min-height: 74px; }
 .bilgi b { display: block; font-size: 15px; }
-.bilgi small { display: block; color: #94a3b8; font-size: 12px; white-space: nowrap; }
+.bilgi small { display: block; color: var(--soluk); font-size: 12px; white-space: nowrap; }
 .secim-kutu { display: grid; grid-template-columns: 62px 54px 42px 20px; align-items: center; gap: 8px; white-space: nowrap; }
 .tahmin { font-weight: bold; font-size: 14px; text-align: right; }
 .secim-kutu .oran { text-align: center; padding: 5px 0; }
-.oran.bos { background: none; }
 .secim-kutu .ikon { text-align: center; }
-@media (max-width: 480px) { .secim-kutu { grid-template-columns: 54px 48px 38px 18px; gap: 5px; } }
-.kupon-toplam { margin-top: 14px; padding: 10px; border-radius: 12px; text-align: center; color: white; background: linear-gradient(135deg, #1b2a4a, #2b4a7a); }
-.kupon-toplam b { color: #f5c542; font-size: 20px; margin-left: 6px; }
-.oran { background: #273449; color: #f5c542; font-weight: bold; font-size: 14px; padding: 5px 8px; border-radius: 8px; }
+.oran { background: var(--gri); color: #e8f7ee; font-weight: bold; font-size: 14px; padding: 5px 8px; border-radius: 6px; }
+.oran.bos { background: none; }
+.kutu { text-align: center; color: white; font-weight: bold; border-radius: 6px; padding: 5px 0; font-size: 14px; }
+.yesil { background: var(--yesil-koyu); }
+.sari { background: #b8921a; }
+.kirmizi { background: #b3303a; }
+.ikon { font-size: 16px; }
+.kupon-toplam { margin-top: 14px; padding: 10px; border-radius: 12px; text-align: center; background: linear-gradient(135deg, #0b2a1b, #0f3a2a); border: 1px solid rgba(34,224,111,0.35); }
+.kupon-toplam b { color: var(--yesil); font-size: 20px; margin-left: 6px; }
 .oran-toplam { display: block; margin-top: 6px; font-size: 14px; }
 .oran-toplam b { font-size: 20px; }
-.kupon-not { color: #94a3b8; font-size: 12px; margin: 10px 0 0; }
-.alt-baslik { margin: 26px 0 12px; font-size: 18px; color: #f5c542; }
-.kuponlar h2 small { font-size: 12px; font-weight: normal; color: #94a3b8; margin-left: 8px; }
-.kupon.tuttu { border-top-color: #22b14c; }
-.kupon.tutmadi { border-top-color: #ed1c24; }
-.rozet { float: right; font-size: 12px; padding: 3px 10px; border-radius: 10px; color: white; background: #9ca3af; }
-.rozet.tuttu { background: #22b14c; }
-.rozet.tutmadi { background: #ed1c24; }
-.ikon { font-size: 16px; }
-.performans { max-width: 1100px; margin: 24px auto 0; padding: 0 20px; }
-.performans h2 { margin: 0 0 12px; font-size: 22px; }
+.kupon-not { color: var(--soluk); font-size: 12px; margin: 10px 0 0; }
+.alt-baslik { margin: 26px 0 12px; font-size: 18px; color: var(--yesil); }
+details summary { cursor: pointer; font-weight: bold; margin: 22px 0 12px; }
+
+/* performans */
 .stat-izgara { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
-.stat { background: #1e293b; border-radius: 14px; padding: 14px; text-align: center; box-shadow: 0 2px 10px rgba(0,0,0,0.4); }
-.stat b { display: block; font-size: 26px; }
-.stat span { color: #94a3b8; font-size: 13px; }
-.tablo { width: 100%; margin-top: 14px; background: #1e293b; border-radius: 14px; border-collapse: collapse; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,0.4); }
-.tablo th, .tablo td { padding: 10px 12px; text-align: center; border-bottom: 1px solid #334155; font-size: 14px; }
-.tablo th { background: #273449; color: #94a3b8; font-weight: 600; }
-details summary { cursor: pointer; font-weight: bold; margin: 18px 0 12px; }
+.stat { background: var(--panel); border: 1px solid var(--cizgi); border-radius: 14px; padding: 16px; text-align: center; }
+.stat b { display: block; font-size: 28px; font-family: 'Exo 2', sans-serif; color: var(--yesil); }
+.stat span { color: var(--soluk); font-size: 13px; }
+.tablo { width: 100%; margin-top: 14px; background: var(--panel); border-radius: 14px; border-collapse: collapse; overflow: hidden; border: 1px solid var(--cizgi); }
+.tablo th, .tablo td { padding: 10px 12px; text-align: center; border-bottom: 1px solid var(--cizgi); font-size: 14px; }
+.tablo th { background: var(--panel2); color: #aab4be; font-weight: 600; }
+
+/* puan durumu */
+.puan-baslik { display: none; }
+.puan-kap { max-width: 680px; margin: 0 auto; }
+.puan-kap h2 { margin: 0 0 12px; font-size: 26px; letter-spacing: 1px; }
+.puan-kap select { display: block; margin: 0 0 4px; }
+.puan-grup { margin-top: 14px; color: var(--yesil); font-size: 13px; font-weight: 600; }
+.tablo.puan-tablo { margin-top: 8px; table-layout: fixed; max-width: 680px; }
+.tablo.puan-tablo th:nth-child(2) { text-align: left; }
+.tablo.puan-tablo th, .tablo.puan-tablo td { padding: 8px 4px; font-size: 13px; }
+.tablo.puan-tablo td.pt-takim { text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.puan-tablo img { width: 18px; height: 18px; object-fit: contain; vertical-align: middle; margin-right: 8px; }
+
+/* maç detay kartı */
+.satir { cursor: pointer; }
+.satir:focus-visible { outline: 2px solid var(--yesil); outline-offset: 2px; }
+.modal { position: fixed; inset: 0; z-index: 50; display: none; align-items: center; justify-content: center; padding: 16px; background: rgba(2,5,9,0.78); backdrop-filter: blur(6px); }
+.modal.acik { display: flex; }
+.modal-ic { position: relative; width: 100%; max-width: 1120px; max-height: 94vh; overflow-y: auto; border-radius: 26px; animation: modalGir .22s ease-out; }
+@keyframes modalGir { from { opacity: 0; transform: translateY(14px) scale(.97); } to { opacity: 1; transform: none; } }
+.modal-x { position: absolute; top: 12px; right: 14px; z-index: 6; width: 44px; height: 44px; border-radius: 50%; background: rgba(0,0,0,.55); border: 1px solid rgba(255,255,255,.18); color: #e6edf3; font-size: 22px; cursor: pointer; }
+.modal-x:hover { border-color: var(--yesil); }
+body.kilit { overflow: hidden; }
+.hero-match-card { --neon-green: #00ff88; font-family: 'Inter', -apple-system, 'Segoe UI', sans-serif; position: relative; border-radius: 26px; color: #f8fafc; background: radial-gradient(circle at 50% 0%, rgba(0,255,136,.16), transparent 55%), linear-gradient(180deg, rgba(10,16,24,.65) 0%, rgba(7,11,16,.94) 75%, #070b10 100%), var(--stadyum, none) center/cover no-repeat, #070b10; border: 1.5px solid rgba(0,255,136,.35); box-shadow: 0 25px 60px -15px rgba(0,0,0,.85), 0 0 35px rgba(0,255,136,.14), inset 0 0 30px rgba(0,255,136,.06); overflow: hidden; transition: border-color .35s ease, box-shadow .4s ease; isolation: isolate; }
+.hero-match-card * { box-sizing: border-box; }
+.hero-match-card::before { content: ''; position: absolute; top: 0; left: 15%; right: 15%; height: 2px; background: linear-gradient(90deg, transparent, var(--neon-green), transparent); opacity: .75; transition: left .45s ease, right .45s ease, opacity .35s ease; z-index: 3; }
+.hero-spotlight { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(520px circle at var(--mx, 50%) var(--my, 30%), rgba(0,255,136,.14), transparent 65%); opacity: 0; transition: opacity .35s ease; z-index: 1; }
+.hero-match-card:hover { border-color: rgba(0,255,136,.85); box-shadow: 0 32px 70px -12px rgba(0,0,0,.92), 0 0 48px rgba(0,255,136,.32), inset 0 0 35px rgba(0,255,136,.1); }
+.hero-match-card:hover::before { left: 4%; right: 4%; opacity: 1; }
+.hero-match-card:hover .hero-spotlight { opacity: 1; }
+.hero-topbar { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 76px 18px 26px; border-bottom: 1px solid rgba(255,255,255,.06); background: rgba(7,11,16,.45); backdrop-filter: blur(10px); }
+.hero-badge-group { display: flex; align-items: center; gap: 12px; }
+.neon-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--neon-green); box-shadow: 0 0 12px var(--neon-green); animation: pulseNeon 2s infinite; flex: none; }
+@keyframes pulseNeon { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.25); opacity: .7; } }
+.hero-title-wrap h2 { margin: 0; font-size: 14px; font-weight: 800; letter-spacing: .06em; color: #fff; font-family: 'Inter', sans-serif; }
+.hero-title-wrap p { margin: 2px 0 0; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #94a3b8; letter-spacing: .05em; }
+.live-status-pill { font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 700; padding: 6px 12px; border-radius: 999px; background: rgba(0,255,136,.12); border: 1px solid rgba(0,255,136,.4); color: var(--neon-green); white-space: nowrap; }
+.hero-stage { position: relative; z-index: 2; padding: 28px 26px 20px; display: grid; grid-template-columns: 1fr minmax(280px, 420px) 1fr; align-items: center; gap: 20px; }
+.bg-watermark-code { position: absolute; top: 22px; font-size: clamp(64px, 10vw, 128px); font-weight: 900; letter-spacing: -.04em; color: transparent; -webkit-text-stroke: 1.5px rgba(255,255,255,.11); user-select: none; pointer-events: none; z-index: 0; }
+.bg-watermark-left { left: 32px; } .bg-watermark-right { right: 32px; }
+.team-showcase { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; }
+.team-emblem-box { width: 82px; height: 82px; border-radius: 22px; background: rgba(15,23,34,.78); backdrop-filter: blur(12px); border: 1px solid rgba(255,255,255,.14); display: flex; align-items: center; justify-content: center; box-shadow: 0 12px 28px rgba(0,0,0,.5); transition: transform .35s ease, border-color .35s ease, box-shadow .35s ease; font-size: 18px; }
+.hero-match-card:hover .team-emblem-box { border-color: rgba(0,255,136,.45); box-shadow: 0 0 24px rgba(0,255,136,.18); transform: translateY(-3px); }
+.team-showcase h3 { margin: 0; font-size: 20px; font-weight: 800; letter-spacing: -.01em; color: #fff; font-family: 'Inter', sans-serif; }
+.team-sub-role { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #94a3b8; text-transform: uppercase; letter-spacing: .08em; }
+.center-prediction-hub { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.ai-chip { font-family: 'JetBrains Mono', monospace; font-size: 10px; font-weight: 700; letter-spacing: .08em; padding: 4px 12px; border-radius: 999px; background: rgba(0,255,136,.12); border: 1px solid rgba(0,255,136,.45); color: var(--neon-green); margin-bottom: 10px; }
+.vs-row { display: flex; align-items: center; gap: 18px; margin-bottom: 8px; }
+.vs-text { font-size: 32px; font-weight: 900; letter-spacing: .04em; color: #fff; text-shadow: 0 0 24px rgba(0,255,136,.35); }
+.match-meta-info { font-size: 12px; font-weight: 600; color: #e2e8f0; margin-bottom: 2px; }
+.match-stadium-info { font-size: 11px; color: #94a3b8; margin-bottom: 16px; }
+.ai-outcome-box { width: 100%; background: rgba(12,18,26,.82); backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,.1); border-radius: 18px; padding: 16px 20px; box-shadow: 0 15px 35px rgba(0,0,0,.55); }
+.ai-outcome-label { font-family: 'JetBrains Mono', monospace; font-size: 10px; letter-spacing: .08em; color: #94a3b8; }
+.ai-predicted-score { font-family: 'JetBrains Mono', monospace; font-size: 34px; font-weight: 800; color: var(--neon-green); text-shadow: 0 0 22px rgba(0,255,136,.45); margin: 4px 0 6px; line-height: 1.1; }
+.prob-split-text { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #cbd5e1; margin-bottom: 12px; }
+.confidence-header { font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 700; color: var(--neon-green); margin-bottom: 6px; }
+.confidence-track { width: 100%; height: 7px; border-radius: 999px; background: rgba(255,255,255,.08); overflow: hidden; }
+.confidence-bar { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #059669, #00ff88); box-shadow: 0 0 14px rgba(0,255,136,.7); transition: filter .3s ease; }
+.hero-match-card:hover .confidence-bar { filter: brightness(1.18); }
+.hero-bottom-grid { position: relative; z-index: 2; padding: 0 26px 26px; display: grid; grid-template-columns: 1fr 1.45fr 1fr; gap: 16px; align-items: stretch; }
+.glass-subcard { background: rgba(14,21,30,.72); backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,.09); border-radius: 18px; padding: 16px 18px; display: flex; flex-direction: column; justify-content: space-between; }
+.subcard-team-header { display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 700; color: #fff; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid rgba(255,255,255,.06); }
+.mini-amblem { width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; font-size: 11px; }
+.mini-amblem img { width: 26px; height: 26px; }
+.stat-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; margin-bottom: 7px; }
+.stat-line:last-child { margin-bottom: 0; }
+.stat-key { color: #94a3b8; font-weight: 500; }
+.stat-val { font-family: 'JetBrains Mono', monospace; font-weight: 700; color: #f1f5f9; }
+.stat-val.neon { color: var(--neon-green); } .stat-val.danger { color: #f87171; }
+.f-G { color: #00ff88; } .f-M { color: #ff4d5a; } .f-B { color: #fbbf24; }
+.bets-center-card { background: rgba(12,19,28,.85); backdrop-filter: blur(18px); border: 1px solid rgba(0,255,136,.22); border-radius: 18px; padding: 14px 16px; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; }
+.bets-title { text-align: center; font-family: 'JetBrains Mono', monospace; font-size: 11px; font-weight: 700; letter-spacing: .08em; color: #94a3b8; }
+.odds-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.odd-btn { background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.09); border-radius: 12px; padding: 10px 8px; text-align: center; cursor: pointer; transition: all .25s ease; color: #fff; font-family: inherit; min-height: 44px; }
+.odd-btn:hover { background: rgba(0,255,136,.1); border-color: rgba(0,255,136,.45); transform: translateY(-2px); }
+.odd-btn.selected { background: rgba(0,255,136,.16); border-color: var(--neon-green); box-shadow: 0 0 18px rgba(0,255,136,.25), inset 0 0 10px rgba(0,255,136,.12); }
+.odd-btn-label { display: block; font-size: 10px; color: #94a3b8; margin-bottom: 3px; }
+.odd-btn.kuponda .odd-btn-label::after { content: ' ✓'; color: var(--neon-green); font-weight: 700; }
+.odd-btn-val { display: block; font-family: 'JetBrains Mono', monospace; font-size: 13px; font-weight: 800; color: #fff; text-transform: uppercase; }
+.odd-btn.selected .odd-btn-val { color: var(--neon-green); }
+.odd-btn-sub { display: block; font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--neon-green); margin-top: 2px; }
+.cta-predict-btn { width: 100%; padding: 12px 18px; border: none; border-radius: 12px; background: var(--neon-green); color: #06100b; font-family: 'Inter', sans-serif; font-size: 13px; font-weight: 800; letter-spacing: .04em; cursor: pointer; box-shadow: 0 0 22px rgba(0,255,136,.35); transition: all .25s ease; min-height: 44px; text-transform: uppercase; }
+.cta-predict-btn:hover { background: #33ff9f; box-shadow: 0 0 32px rgba(0,255,136,.65); transform: translateY(-1px); }
+.mk-not { margin: 0; font-size: 11px; color: #94a3b8; text-align: center; }
+@media (max-width: 960px) {
+  .hero-stage { grid-template-columns: 1fr; gap: 22px; }
+  .hero-bottom-grid { grid-template-columns: 1fr; }
+  .bg-watermark-code { font-size: 72px; top: 16px; }
+  .odds-row { grid-template-columns: 1fr; }
+}
+
+/* kuponum */
+.say { display: none; margin-left: auto; background: var(--yesil); color: #04110a; border-radius: 999px; font-size: 11px; font-weight: 800; padding: 1px 8px; }
+.menu button { position: relative; }
+.kp-liste { display: flex; flex-direction: column; gap: 10px; max-width: 720px; }
+.kp-satir { display: flex; align-items: center; gap: 12px; background: var(--panel); border: 1px solid var(--cizgi); border-radius: 14px; padding: 12px 16px; }
+.kp-satir .kp-mac { flex: 1; min-width: 0; font-weight: 600; }
+.kp-satir .kp-mac small { display: block; color: var(--soluk); font-weight: 400; font-size: 12px; margin-top: 2px; }
+.kp-pick { font-weight: 700; color: var(--yesil); white-space: nowrap; }
+.kp-oran { background: var(--gri); border-radius: 6px; padding: 5px 10px; font-weight: 700; }
+.kp-sil { width: 44px; height: 44px; border-radius: 10px; background: none; border: 1px solid var(--cizgi); color: var(--soluk); font-size: 20px; cursor: pointer; }
+.kp-sil:hover { color: white; border-color: var(--kirmizi); }
+.kp-toplam { max-width: 720px; margin-top: 16px; padding: 16px 20px; border-radius: 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; background: linear-gradient(135deg, #0b2a1b, #0f3a2a); border: 1px solid rgba(34,224,111,.45); }
+.kp-toplam b { font-size: 28px; color: var(--yesil); font-family: 'Exo 2', sans-serif; }
+.kp-temizle { padding: 10px 16px; border-radius: 10px; background: none; border: 1px solid var(--cizgi); color: #cbd5df; cursor: pointer; font-family: inherit; min-height: 44px; }
+.kp-bos { color: var(--soluk); padding: 20px 0; }
+@media (max-width: 860px) { .say { position: absolute; top: 2px; right: 14%; margin: 0; } }
+
+@media (max-width: 860px) {
+  .uygulama { flex-direction: column; padding: 12px 12px 84px; gap: 12px; }
+  .yan { position: fixed; z-index: 10; left: 10px; right: 10px; bottom: 10px; top: auto; height: auto; flex-direction: row; padding: 6px; border-radius: 18px; background: rgba(10,17,25,0.96); }
+  .logo, .yan-alt { display: none; }
+  .menu { flex-direction: row; width: 100%; justify-content: space-around; gap: 4px; }
+  .menu button { flex-direction: column; gap: 3px; padding: 8px 4px; font-size: 11px; text-align: center; justify-content: center; }
+  .ana { width: 100%; margin: 0; }
+  .kartlar3 { grid-template-columns: 1fr; gap: 10px; }
+  .kart3 { display: flex; align-items: center; gap: 14px; text-align: left; padding: 12px 16px; }
+  .kart3 h2 { font-size: 20px; margin: 0; }
+  .kart3 .sekil { margin: 0; width: 46px; height: 52px; flex: none; }
+  .kart3 .altyazi { margin-top: 2px; font-size: 13px; color: #aab4be; }
+  .ust-bar { flex-direction: column; align-items: stretch; }
+  .ara { flex: none; }
+  .guncelleme { text-align: left; }
+}
+@media (max-width: 480px) { .secim-kutu { grid-template-columns: 54px 48px 38px 18px; gap: 5px; } .kupon-izgara { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
-<header>
-<div class="marka"><img src="logo.png" alt="WinTips"><h1>Win<span>Tips</span></h1></div>
-<p>Son güncelleme: ZAMAN</p>
-</header>
-<div class="duzen">
-<div class="sol">
-<div class="filtre">
-<select id="lig" onchange="filtrele()">
-<option>Tüm ligler</option>
-SECENEKLER
-</select>
-KUPONBUTON
-PUANSECIM
+<div class="uygulama">
+<nav class="yan">
+<div class="logo"><img src="logo.png" alt="WinTips"><span>Win<b>Tips</b></span></div>
+<div class="menu">
+<button class="aktif" data-v="maclar" onclick="goster('maclar')">@@I_MAC@@Maçlar</button>
+<button data-v="kuponlar" onclick="goster('kuponlar')">@@I_KUP@@Kuponlar</button>
+<button data-v="ligler" onclick="goster('ligler')">@@I_LIG@@Ligler</button>
+<button data-v="performans" onclick="goster('performans')">@@I_PER@@Performans</button>
+<button data-v="kuponum" onclick="goster('kuponum')">@@I_KPM@@Kuponum<span class="say" id="say">0</span></button>
 </div>
-<div id="kupon-alani">
-KUPONLAR
+<div class="yan-alt">Karadağ saati</div>
+</nav>
+<main class="ana">
+<div class="ust-bar">
+<div class="ara">@@I_ARA@@<input id="ara" type="search" placeholder="Takım ara" oninput="filtrele()"></div>
+<div class="guncelleme">Son güncelleme: @@ZAMAN@@</div>
 </div>
-<div class="izgara">
-KARTLAR
+<div class="gun-seridi">@@GUNLER@@</div>
+<div class="kartlar3">
+<button class="kart3 k-mavi secili" data-v="maclar" onclick="goster('maclar')"><div class="sekil">@@I_MAC@@</div><div><h2>Fikstür</h2><span class="altyazi">Tüm maçlar</span></div></button>
+<button class="kart3 k-mor" data-v="kuponlar" onclick="goster('kuponlar')"><div class="sekil">@@I_KUP@@</div><div><h2>Kuponlar</h2><span class="altyazi">Önerilen kuponlar</span></div></button>
+<button class="kart3 k-yesil" data-v="ligler" onclick="goster('ligler')"><div class="sekil">@@I_LIG@@</div><div><h2>Puan Cetveli</h2><span class="altyazi">Lig puan durumu</span></div></button>
 </div>
+
+<section class="gorunum acik" id="v-maclar">
+<div class="bolum-baslik"><h2>Yaklaşan Maçlar</h2>
+<select id="lig" onchange="filtrele()"><option>Tüm ligler</option>@@SECENEKLER@@</select></div>
+<div class="tablo-kap"><div class="tablo-ic">
+<div class="bas"><div>Tarih</div><div>Maç</div><div class="uc-kolon"><span>1</span><span>X</span><span>2</span></div><div>TİP</div><div>Gol</div><div>KG</div><div>En İyi</div><div>Güven</div></div>
+@@KARTLAR@@
+<div class="bos-mesaj" id="bos">Bu filtreye uygun maç yok.</div>
+</div></div>
+</section>
+
+<section class="gorunum" id="v-kuponlar">
+@@KUPONLAR@@
+</section>
+
+<section class="gorunum" id="v-ligler">
+<div class="puan-kap">
+<h2>Puan Durumu</h2>
+<select id="puan-sec" onchange="puanSec()">@@PUANSEC@@</select>
+@@PUANLAR@@
 </div>
-<aside class="sag" id="puan-alani">
-PUANLAR
-</aside>
+</section>
+
+<section class="gorunum" id="v-performans">
+@@PERFORMANS@@
+</section>
+<section class="gorunum" id="v-kuponum">
+<div class="bolum-baslik"><h2>Kuponum</h2></div>
+<div id="kuponum-liste"></div>
+</section>
+</main>
 </div>
+<div class="modal" id="modal" onclick="modalKapat(event)"><div class="modal-ic"><button class="modal-x" type="button" aria-label="Kapat" onclick="modalKapat()">×</button><div id="modal-icerik"></div></div></div>
+<div hidden>@@SABLONLAR@@</div>
 <script>
-function yildiz(el) {
-  el.textContent = el.textContent === '☆' ? '★' : '☆';
+var gunDeger = "";
+function goster(v) {
+  var g = document.querySelectorAll(".gorunum");
+  for (var i = 0; i < g.length; i++) g[i].classList.toggle("acik", g[i].id === "v-" + v);
+  var m = document.querySelectorAll(".menu button, .kart3");
+  for (var j = 0; j < m.length; j++) {
+    var ayni = m[j].dataset.v === v;
+    m[j].classList.toggle(m[j].classList.contains("kart3") ? "secili" : "aktif", ayni);
+  }
+  window.scrollTo({ top: 0, behavior: "smooth" });
 }
-function kuponGoster() {
-  var alan = document.getElementById("kupon-alani");
-  var dugme = document.getElementById("kupon-dugme");
-  var acik = alan.style.display === "block";
-  alan.style.display = acik ? "none" : "block";
-  dugme.classList.toggle("acik", !acik);
+function gunSec(el) {
+  gunDeger = el.dataset.gun;
+  var b = document.querySelectorAll(".gun");
+  for (var i = 0; i < b.length; i++) b[i].classList.toggle("aktif", b[i] === el);
+  goster("maclar");
+  filtrele();
 }
 function puanSec() {
   var secim = document.getElementById("puan-sec").value;
-  var tablolar = document.querySelectorAll(".puan-lig");
-  for (var j = 0; j < tablolar.length; j++) {
-    tablolar[j].style.display = tablolar[j].dataset.lig === secim ? "" : "none";
-  }
-  document.getElementById("puan-alani").classList.toggle("acik", secim !== "");
-}
-function puanKapat() {
-  document.getElementById("puan-sec").value = "";
-  puanSec();
+  var t = document.querySelectorAll(".puan-lig");
+  for (var j = 0; j < t.length; j++) t[j].style.display = t[j].dataset.lig === secim ? "" : "none";
 }
 function filtrele() {
-  var secim = document.getElementById("lig").value;
-  var kartlar = document.querySelectorAll(".kart");
-  for (var i = 0; i < kartlar.length; i++) {
-    var basladi = Date.now() >= Number(kartlar[i].dataset.bas);
-    var goster = !basladi && (secim === "Tüm ligler" || kartlar[i].dataset.lig === secim);
-    kartlar[i].style.display = goster ? "" : "none";
+  var lig = document.getElementById("lig").value;
+  var ara = document.getElementById("ara").value.toLowerCase().trim();
+  var satirlar = document.querySelectorAll(".satir");
+  var gorunen = 0;
+  for (var i = 0; i < satirlar.length; i++) {
+    var s = satirlar[i];
+    var basladi = Date.now() >= Number(s.dataset.bas);
+    var goster_ = !basladi
+      && (lig === "Tüm ligler" || s.dataset.lig === lig)
+      && (gunDeger === "" || s.dataset.gun === gunDeger)
+      && (ara === "" || s.dataset.ara.indexOf(ara) !== -1);
+    s.style.display = goster_ ? "" : "none";
+    if (goster_) gorunen++;
   }
+  document.getElementById("bos").style.display = gorunen ? "none" : "block";
 }
+var kupon = [];
+try { kupon = JSON.parse(localStorage.getItem("wintips_kuponum2") || "[]"); } catch (e) { kupon = []; }
+function kuponKaydet() { try { localStorage.setItem("wintips_kuponum2", JSON.stringify(kupon)); } catch (e) {} }
+function kuponIndex(d) {
+  return kupon.findIndex(function (k) { return k.id === d.id && k.grup === d.grup; });
+}
+function kupondaMi(d) {
+  var i = kuponIndex(d);
+  return i !== -1 && kupon[i].pick === d.pick;
+}
+function ctaYaz() {
+  var sec = document.querySelector("#modal-icerik .odd-btn.selected");
+  var cta = document.querySelector("#modal-icerik .cta-predict-btn");
+  if (!sec || !cta) return;
+  cta.textContent = (kupondaMi(sec.dataset) ? "KUPONDAN ÇIKAR (" : "TAHMİNİ KUPONA EKLE (") + sec.dataset.yazi + ")";
+}
+function isaretle() {
+  var b = document.querySelectorAll("#modal-icerik .odd-btn");
+  for (var i = 0; i < b.length; i++) b[i].classList.toggle("kuponda", kupondaMi(b[i].dataset));
+  ctaYaz();
+}
+function kuponaEkleCikar(btn) {
+  var d = btn.dataset;
+  var i = kuponIndex(d);
+  var eklendi = true;
+  if (i !== -1 && kupon[i].pick === d.pick) { kupon.splice(i, 1); eklendi = false; }
+  else {
+    var yeni = { id: d.id, grup: d.grup, pick: d.pick, oran: parseFloat(d.oran), ev: d.ev, dep: d.dep, bas: Number(d.bas) };
+    if (i !== -1) kupon[i] = yeni; else kupon.push(yeni);
+  }
+  kuponKaydet();
+  kuponCiz();
+  isaretle();
+  return eklendi;
+}
+function kuponCiz() {
+  kupon = kupon.filter(function (k) { return Date.now() < k.bas; });
+  var alan = document.getElementById("kuponum-liste");
+  alan.textContent = "";
+  var say = document.getElementById("say");
+  say.textContent = kupon.length;
+  say.style.display = kupon.length ? "inline-block" : "none";
+  if (!kupon.length) {
+    var p = document.createElement("p"); p.className = "kp-bos";
+    p.textContent = "Kuponun boş. Fikstürde bir maça tıklayıp tahmin ekle.";
+    alan.appendChild(p); return;
+  }
+  var liste = document.createElement("div"); liste.className = "kp-liste";
+  var toplam = 1;
+  kupon.forEach(function (k) {
+    toplam *= k.oran;
+    var s = document.createElement("div"); s.className = "kp-satir";
+    var m = document.createElement("div"); m.className = "kp-mac"; m.textContent = k.ev + " - " + k.dep;
+    var sm = document.createElement("small"); sm.textContent = new Date(k.bas).toLocaleString("tr-TR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Podgorica" });
+    m.appendChild(sm);
+    var pk = document.createElement("span"); pk.className = "kp-pick"; pk.textContent = k.pick;
+    var o = document.createElement("span"); o.className = "kp-oran"; o.textContent = k.oran.toFixed(2);
+    var x = document.createElement("button"); x.className = "kp-sil"; x.type = "button"; x.textContent = "×"; x.setAttribute("aria-label", "Kuponumdan çıkar");
+    x.onclick = function () { kupon = kupon.filter(function (z) { return z !== k; }); kuponKaydet(); kuponCiz(); isaretle(); };
+    s.appendChild(m); s.appendChild(pk); s.appendChild(o); s.appendChild(x); liste.appendChild(s);
+  });
+  alan.appendChild(liste);
+  var t = document.createElement("div"); t.className = "kp-toplam";
+  var ty = document.createElement("span"); ty.textContent = "Toplam oran";
+  var tb = document.createElement("b"); tb.textContent = toplam.toFixed(2);
+  var tm = document.createElement("button"); tm.className = "kp-temizle"; tm.type = "button"; tm.textContent = "Temizle";
+  tm.onclick = function () { kupon = []; kuponKaydet(); kuponCiz(); isaretle(); };
+  t.appendChild(ty); t.appendChild(tb); t.appendChild(tm); alan.appendChild(t);
+}
+function kartAc(id) {
+  var tpl = document.getElementById("kt-" + id);
+  if (!tpl) return;
+  var ic = document.getElementById("modal-icerik");
+  ic.textContent = "";
+  ic.appendChild(tpl.content.cloneNode(true));
+  isaretle();
+  document.getElementById("modal").classList.add("acik");
+  document.body.classList.add("kilit");
+}
+function modalKapat(e) {
+  if (e && e.target !== document.getElementById("modal")) return;
+  document.getElementById("modal").classList.remove("acik");
+  document.body.classList.remove("kilit");
+}
+document.addEventListener("click", function (e) {
+  var o = e.target.closest(".odd-btn");
+  if (o) {
+    var kardes = o.parentNode.querySelectorAll(".odd-btn");
+    for (var i = 0; i < kardes.length; i++) kardes[i].classList.remove("selected");
+    o.classList.add("selected");
+    ctaYaz();
+    return;
+  }
+  var c = e.target.closest(".cta-predict-btn");
+  if (c) {
+    var sec = document.querySelector("#modal-icerik .odd-btn.selected");
+    if (!sec) return;
+    var eklendi = kuponaEkleCikar(sec);
+    c.textContent = eklendi ? "✓ KUPONA EKLENDİ!" : "✓ KUPONDAN ÇIKARILDI";
+    setTimeout(ctaYaz, 1500);
+    return;
+  }
+  var s = e.target.closest(".satir");
+  if (s) kartAc(s.dataset.id);
+});
+document.addEventListener("keydown", function (e) {
+  if (e.key === "Escape") modalKapat();
+  if (e.key === "Enter" && document.activeElement && document.activeElement.classList.contains("satir")) kartAc(document.activeElement.dataset.id);
+});
+document.addEventListener("mousemove", function (e) {
+  var c = e.target.closest && e.target.closest(".hero-match-card");
+  if (c) {
+    var r = c.getBoundingClientRect();
+    c.style.setProperty("--mx", (e.clientX - r.left) + "px");
+    c.style.setProperty("--my", (e.clientY - r.top) + "px");
+  }
+});
+kuponCiz();
+puanSec();
 filtrele();
 setInterval(filtrele, 60000);
 </script>
 </body>
 </html>"""
 
+IKONLAR = {
+    "@@I_MAC@@": '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7l4 3-1.5 5h-5L8 10z"/><path d="M12 7V3M16 10l4-1M14.5 15l2 4M9.5 15l-2 4M8 10L4 9"/></svg>',
+    "@@I_KUP@@": '<svg viewBox="0 0 24 24"><path d="M3 7h18v3a2 2 0 0 0 0 4v3H3v-3a2 2 0 0 0 0-4z"/><path d="M14 7v10" stroke-dasharray="2 2"/></svg>',
+    "@@I_LIG@@": '<svg viewBox="0 0 24 24"><path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5v2a3 3 0 0 0 3 3M16 6h3v2a3 3 0 0 1-3 3M12 13v4M9 20h6"/></svg>',
+    "@@I_PER@@": '<svg viewBox="0 0 24 24"><path d="M4 19V5M4 19h16M8 15l3-4 3 2 5-6"/></svg>',
+    "@@I_KPM@@": '<svg viewBox="0 0 24 24"><path d="M9 4h6v3H9zM7 5.5H5V20h14V5.5h-2M9 12h6M9 16h4"/></svg>',
+    "@@I_ARA@@": '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>',
+}
+
+AYLAR = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"]
 zaman = datetime.now(KARADAG).strftime("%d.%m.%Y %H:%M")
-kupon_buton = "<button id='kupon-dugme' class='kupon-buton' onclick='kuponGoster()'>Önerilen Kuponlar</button>" if kuponlar_html else ""
-puan_sec = f"<select id='puan-sec' onchange='puanSec()'><option value=''>Puan Durumu</option>{puan_secenekler}</select>" if puan_icerik else ""
-sayfa = SABLON.replace("KUPONBUTON", kupon_buton).replace("PUANSECIM", puan_sec).replace("ZAMAN", zaman).replace("SECENEKLER", secenekler).replace("KUPONLAR", kuponlar_html).replace("PUANLAR", puan_icerik).replace("KARTLAR", kartlar)
+bugun_tarih = datetime.now(KARADAG).date()
+gun_dugmeleri = "<button class='gun aktif' data-gun='' onclick='gunSec(this)'>Tümü</button>"
+for i in range(7):
+    d = bugun_tarih + timedelta(days=i)
+    etiket = "Bugün" if i == 0 else f"{d.day} {AYLAR[d.month - 1]}"
+    gun_dugmeleri += f"<button class='gun' data-gun='{d.isoformat()}' onclick='gunSec(this)'>{etiket}</button>"
+bos_kupon = "<p class='kupon-not'>Henüz kupon yok.</p>"
+puan_sec = puan_secenekler.replace("<option>", "<option>")
+sablonlar = "".join(f"<template id='kt-{m['id']}'>{detay_kart(m)}</template>" for m in tum)
+sayfa = SABLON
+for anahtar, deger in IKONLAR.items():
+    sayfa = sayfa.replace(anahtar, deger)
+sayfa = (sayfa.replace("@@ZAMAN@@", zaman).replace("@@GUNLER@@", gun_dugmeleri).replace("@@SECENEKLER@@", secenekler)
+         .replace("@@KUPONLAR@@", kuponlar_html or bos_kupon).replace("@@PERFORMANS@@", PERF or bos_kupon)
+         .replace("@@PUANSEC@@", puan_secenekler).replace("@@PUANLAR@@", puan_icerik).replace("@@KARTLAR@@", kartlar).replace("@@SABLONLAR@@", sablonlar))
 
 with open("tahmin.html", "w", encoding="utf-8") as f:
     f.write(sayfa)
