@@ -517,8 +517,7 @@ def detay_kart(s):
     h += "<div class='hero-bottom-grid'>"
     h += ozet(s["ev"], s.get("form_ev", ""), s["a"], ev_xg, s["a"] >= s["c"])
     h += "<div class='bets-center-card'><div class='bets-title'>ÖNERİLEN EN İYİ TAHMİNLER</div><div class='odds-row'>"
-    ilk_yazi = ""
-    for i, (grup, (etiket, y), baslik) in enumerate(secimler):
+    for grup, (etiket, y), baslik in secimler:
         tahmini = True
         oran = round(100 / max(y, 1), 2)
         if grup == "ms":
@@ -526,18 +525,14 @@ def detay_kart(s):
             if fiyat:
                 oran, tahmini = fiyat[0], False
         yazi = f"{etiket} @ {oran:.2f}" + ("*" if tahmini else "")
-        if i == 0:
-            ilk_yazi = yazi
         alt = f"%{y} olasılık" if grup != "gol" else f"Beklenen toplam gol {virgul(ev_xg + dep_xg)}"
-        sec = " selected" if i == 0 else ""
         h += (
-            f"<button type='button' class='odd-btn{sec}' data-id='{s['id']}' data-grup='{grup}' data-pick='{etiket}' data-oran='{oran:.2f}' data-yazi='{yazi}' data-yuzde='{y}' data-lig='{kacis(s['lig'])}' "
+            f"<button type='button' class='odd-btn' data-id='{s['id']}' data-grup='{grup}' data-pick='{etiket}' data-oran='{oran:.2f}' data-yazi='{yazi}' data-yuzde='{y}' data-lig='{kacis(s['lig'])}' "
             f"data-ev='{ad_ev}' data-dep='{ad_dep}' data-bas='{int(s['zaman'].timestamp() * 1000)}'>"
             f"<span class='odd-btn-label'>{baslik}</span><span class='odd-btn-val'>{yazi}</span><span class='odd-btn-sub'>{alt}</span></button>"
         )
-    h += f"</div><button type='button' class='cta-predict-btn'>TAHMİNİ KUPONA EKLE ({ilk_yazi})</button>"
-    if "*" in ilk_yazi or True:
-        h += "<p class='mk-not'>* işaretli oranlar tahminidir (yüzdeden hesaplandı), bahis sitesi oranı değildir.</p>"
+    h += "</div>"
+    h += "<p class='mk-not'>* işaretli oranlar tahminidir (yüzdeden hesaplandı), bahis sitesi oranı değildir.</p>"
     h += "</div>"
     h += ozet(s["dep"], s.get("form_dep", ""), s["c"], dep_xg, s["c"] > s["a"])
     return h + "</div></article>"
@@ -1582,14 +1577,12 @@ body.kilit { overflow: hidden; }
 .odds-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .odd-btn { background: rgba(255,255,255,.03); border: 1px solid rgba(255,255,255,.09); border-radius: 12px; padding: 10px 8px; text-align: center; cursor: pointer; transition: all .25s ease; color: #fff; font-family: inherit; min-height: 44px; }
 .odd-btn:hover { background: rgba(0,255,136,.1); border-color: rgba(0,255,136,.45); transform: translateY(-2px); }
-.odd-btn.selected { background: rgba(0,255,136,.16); border-color: var(--neon-green); box-shadow: 0 0 18px rgba(0,255,136,.25), inset 0 0 10px rgba(0,255,136,.12); }
+.odd-btn.kuponda { background: rgba(0,255,136,.16); border-color: var(--neon-green); box-shadow: 0 0 18px rgba(0,255,136,.25), inset 0 0 10px rgba(0,255,136,.12); }
 .odd-btn-label { display: block; font-size: 10px; color: #94a3b8; margin-bottom: 3px; }
 .odd-btn.kuponda .odd-btn-label::after { content: ' ✓'; color: var(--neon-green); font-weight: 700; }
 .odd-btn-val { display: block; font-family: 'JetBrains Mono', monospace; font-size: 13px; font-weight: 800; color: #fff; text-transform: uppercase; }
-.odd-btn.selected .odd-btn-val { color: var(--neon-green); }
+.odd-btn.kuponda .odd-btn-val { color: var(--neon-green); }
 .odd-btn-sub { display: block; font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--neon-green); margin-top: 2px; }
-.cta-predict-btn { width: 100%; padding: 12px 18px; border: none; border-radius: 12px; background: var(--neon-green); color: #06100b; font-family: 'Inter', sans-serif; font-size: 13px; font-weight: 800; letter-spacing: .04em; cursor: pointer; box-shadow: 0 0 22px rgba(0,255,136,.35); transition: all .25s ease; min-height: 44px; text-transform: uppercase; }
-.cta-predict-btn:hover { background: #33ff9f; box-shadow: 0 0 32px rgba(0,255,136,.65); transform: translateY(-1px); }
 .mk-not { margin: 0; font-size: 11px; color: #94a3b8; text-align: center; }
 @media (max-width: 960px) {
   .hero-stage { grid-template-columns: 1fr; gap: 22px; }
@@ -1753,30 +1746,24 @@ function filtrele() {
 }
 var kupon = [];
 try { kupon = JSON.parse(localStorage.getItem("wintips_kuponum2") || "[]"); } catch (e) { kupon = []; }
+kupon = kupon.filter(function (k, i) { return !kupon.slice(i + 1).some(function (z) { return z.id === k.id; }); });
 function kuponKaydet() { try { localStorage.setItem("wintips_kuponum2", JSON.stringify(kupon)); } catch (e) {} }
 function kuponIndex(d) {
-  return kupon.findIndex(function (k) { return k.id === d.id && k.grup === d.grup; });
+  return kupon.findIndex(function (k) { return k.id === d.id; });
 }
 function kupondaMi(d) {
   var i = kuponIndex(d);
-  return i !== -1 && kupon[i].pick === d.pick;
-}
-function ctaYaz() {
-  var sec = document.querySelector("#modal-icerik .odd-btn.selected");
-  var cta = document.querySelector("#modal-icerik .cta-predict-btn");
-  if (!sec || !cta) return;
-  cta.textContent = (kupondaMi(sec.dataset) ? "KUPONDAN ÇIKAR (" : "TAHMİNİ KUPONA EKLE (") + sec.dataset.yazi + ")";
+  return i !== -1 && kupon[i].grup === d.grup && kupon[i].pick === d.pick;
 }
 function isaretle() {
   var b = document.querySelectorAll("#modal-icerik .odd-btn");
   for (var i = 0; i < b.length; i++) b[i].classList.toggle("kuponda", kupondaMi(b[i].dataset));
-  ctaYaz();
 }
 function kuponaEkleCikar(btn) {
   var d = btn.dataset;
   var i = kuponIndex(d);
   var eklendi = true;
-  if (i !== -1 && kupon[i].pick === d.pick) { kupon.splice(i, 1); eklendi = false; }
+  if (kupondaMi(d)) { kupon.splice(i, 1); eklendi = false; }
   else {
     var yeni = { id: d.id, grup: d.grup, pick: d.pick, oran: parseFloat(d.oran), ev: d.ev, dep: d.dep, bas: Number(d.bas), yuzde: parseFloat(d.yuzde), lig: d.lig };
     if (i !== -1) kupon[i] = yeni; else kupon.push(yeni);
@@ -1927,19 +1914,7 @@ function modalKapat(e) {
 document.addEventListener("click", function (e) {
   var o = e.target.closest(".odd-btn");
   if (o) {
-    var kardes = o.parentNode.querySelectorAll(".odd-btn");
-    for (var i = 0; i < kardes.length; i++) kardes[i].classList.remove("selected");
-    o.classList.add("selected");
-    ctaYaz();
-    return;
-  }
-  var c = e.target.closest(".cta-predict-btn");
-  if (c) {
-    var sec = document.querySelector("#modal-icerik .odd-btn.selected");
-    if (!sec) return;
-    var eklendi = kuponaEkleCikar(sec);
-    c.textContent = eklendi ? "✓ KUPONA EKLENDİ!" : "✓ KUPONDAN ÇIKARILDI";
-    setTimeout(ctaYaz, 1500);
+    kuponaEkleCikar(o);
     return;
   }
   var s = e.target.closest(".satir");
