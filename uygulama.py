@@ -1596,6 +1596,9 @@ body.kilit { overflow: hidden; }
 .kayit-izgara { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
 .kayit { background: var(--panel); border: 1px solid var(--cizgi); border-top: 3px solid var(--yesil); border-radius: 16px; padding: 14px 16px; }
 .kayit-ust { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 12px; color: var(--soluk); }
+.kayit-durum { font-weight: 700; font-size: 13px; margin-left: auto; margin-right: 8px; }
+.kayit-durum.tuttu { color: var(--yesil); }
+.kayit-durum.yatti { color: var(--kirmizi); }
 .kayit-mac { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 9px 0; border-bottom: 1px solid var(--cizgi); font-size: 14px; }
 .kayit-mac small { grid-column: 1 / -1; color: var(--soluk); font-size: 11px; }
 .kayit-mac .p { font-weight: 700; color: var(--yesil); text-align: right; white-space: nowrap; }
@@ -1773,6 +1776,15 @@ function kuponaEkleCikar(btn) {
   isaretle();
   return eklendi;
 }
+var SONUCLAR = @@SONUCLAR@@;
+function secimSonucu(m) {
+  var s = SONUCLAR[m.id];
+  if (!s) return null;
+  var e = s[0], d = s[1], t = e + d;
+  var kurallar = { "MS 1": e > d, "MS X": e === d, "MS 2": e < d, "1,5 Üst": t >= 2, "1,5 Alt": t <= 1,
+    "2,5 Üst": t >= 3, "2,5 Alt": t <= 2, "KG Var": e > 0 && d > 0, "KG Yok": e === 0 || d === 0 };
+  return { tuttu: kurallar[m.pick], skor: e + "-" + d };
+}
 var kayitli = [];
 try { kayitli = JSON.parse(localStorage.getItem("wintips_kayitli") || "[]"); } catch (e) { kayitli = []; }
 function kayitliKaydet() { try { localStorage.setItem("wintips_kayitli", JSON.stringify(kayitli)); } catch (e) {} }
@@ -1815,12 +1827,19 @@ function kayitliCiz() {
     var sil = document.createElement("button"); sil.type = "button"; sil.className = "kp-sil"; sil.textContent = "×";
     sil.setAttribute("aria-label", "Kayıtlı kuponu sil");
     sil.onclick = function () { kayitli = kayitli.filter(function (z) { return z !== k; }); kayitliKaydet(); kayitliCiz(); };
-    ust.appendChild(tar); ust.appendChild(sil); kart.appendChild(ust);
+    var sonuclar = k.maclar.map(secimSonucu);
+    var durum = document.createElement("span"); durum.className = "kayit-durum";
+    if (sonuclar.some(function (x) { return x && !x.tuttu; })) { durum.textContent = "❌ Yattı"; durum.className += " yatti"; }
+    else if (sonuclar.every(function (x) { return x; })) { durum.textContent = "✅ Tuttu"; durum.className += " tuttu"; }
+    else durum.textContent = "⏳ Bekliyor";
+    ust.appendChild(tar); ust.appendChild(durum); ust.appendChild(sil); kart.appendChild(ust);
     k.maclar.forEach(function (m) {
       var r = document.createElement("div"); r.className = "kayit-mac";
       var ad = document.createElement("b"); ad.textContent = m.ev + " - " + m.dep;
       var pk = document.createElement("span"); pk.className = "p"; pk.textContent = m.pick + " @ " + m.oran.toFixed(2);
       var al = document.createElement("small"); al.textContent = saatYaz(m.bas) + (m.lig ? " · " + m.lig : "");
+      var so = secimSonucu(m);
+      if (so) al.textContent += " · Skor " + so.skor + (so.tuttu ? " ✅" : " ❌");
       r.appendChild(ad); r.appendChild(pk); r.appendChild(al); kart.appendChild(r);
     });
     var alt = document.createElement("div"); alt.className = "kayit-alt";
@@ -1966,6 +1985,7 @@ for anahtar, deger in IKONLAR.items():
 sayfa = (sayfa.replace("@@ZAMAN@@", zaman).replace("@@GUNLER@@", gun_dugmeleri).replace("@@SECENEKLER@@", secenekler)
          .replace("@@KUPONLAR@@", kuponlar_html or bos_kupon).replace("@@PERFORMANS@@", PERF or bos_kupon)
          .replace("@@PUANSEC@@", puan_secenekler).replace("@@PUANLAR@@", puan_icerik).replace("@@KARTLAR@@", kartlar).replace("@@SABLONLAR@@", sablonlar))
+sayfa = sayfa.replace("@@SONUCLAR@@", json.dumps(SONUCLAR))
 
 with open("tahmin.html", "w", encoding="utf-8") as f:
     f.write(sayfa)
