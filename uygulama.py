@@ -225,6 +225,8 @@ def lig_maclari(kod):
             "form_dep": "".join(form.get(dep, [])[-5:]),
             "ev_xg": ev_xg,
             "dep_xg": dep_xg,
+            # Saf model olasılıkları (piyasa oranları sonradan a/b/c'nin üstüne yazılır; değer hesabı bunları kullanır)
+            "m_p": (p1, px, p2, ust),
         })
     return sonuc
 
@@ -280,6 +282,16 @@ def halka_html(etiket, y, renk, alt=""):
     return f"<div class='hk-kol'>{ust}<div class='halka {HALKA_SINIF[renk]}' style='--p:{y}'><b>%{y}</b></div>{alt_html}</div>"
 
 
+def deger_rozeti(s):
+    d = s.get("deger")
+    if not d:
+        return ""
+    return (
+        f"<div class='deger-rozet' title='Modelimizin olasılığı, bahis sitesinin oranından yüksek'>"
+        f"<b>💎 DEĞERLİ</b> {kacis(d['etiket'])} @ {d['oran']:.2f} <small>(+%{d['fark']})</small></div>"
+    )
+
+
 def kart_yap(s):
     saat = s["zaman"].strftime("%H:%M")
     gun = gun_etiketi(s["zaman"])
@@ -314,7 +326,7 @@ def kart_yap(s):
         f"<div class='mac'><div class='tk-satir'><span class='ev'>{ad_ev}</span><img src='{s['ev'].get('crest', '')}' alt=''>"
         f"<span class='vs'>vs</span><img src='{s['dep'].get('crest', '')}' alt=''><span class='dep'>{ad_dep}</span></div>"
         f"<div class='form-satir'><div class='form'>{form_kutulari(s.get('form_ev', ''))}</div>"
-        f"<div class='form'>{form_kutulari(s.get('form_dep', ''))}</div></div></div>"
+        f"<div class='form'>{form_kutulari(s.get('form_dep', ''))}</div></div>{deger_rozeti(s)}</div>"
     )
     satir += f"<div class='halkalar'>{halkalar}</div>"
     satir += (
@@ -533,6 +545,12 @@ def detay_kart(s):
         )
     h += "</div>"
     h += "<p class='mk-not'>* işaretli oranlar tahminidir (yüzdeden hesaplandı), bahis sitesi oranı değildir.</p>"
+    d = s.get("deger")
+    if d:
+        h += (
+            f"<p class='deger-not'>💎 <b>Değerli bahis:</b> {kacis(d['etiket'])} @ {d['oran']:.2f}. "
+            f"Modelimiz bu seçime %{d['yuzde']} veriyor. Oran buna göre yüksek (yaklaşık +%{d['fark']} fark).</p>"
+        )
     h += "</div>"
     h += ozet(s["dep"], s.get("form_dep", ""), s["c"], dep_xg, s["c"] > s["a"])
     return h + "</div></article>"
@@ -932,6 +950,24 @@ def ms_fiyati(mac, tahmin):
     return olay["f"][{"MS 1": 0, "MS X": 1, "MS 2": 2}[tahmin]], olay["yedek"]
 
 
+DEGER_ESIK = 0.08  # modelin olasılığı x oran - 1 en az %8 ise "değerli" say
+
+
+def deger_bul(m, olay):
+    # Saf model olasılığını piyasa oranıyla karşılaştırır. En yüksek farklı seçimi m["deger"] içine yazar.
+    mp = m.get("m_p")
+    if not mp:
+        return
+    p1, px, p2, ust = mp
+    adaylar = [("MS 1", p1, olay["f"][0]), ("MS X", px, olay["f"][1]), ("MS 2", p2, olay["f"][2])]
+    t = olay.get("t")
+    if t and t[0] == 2.5:
+        adaylar += [("2,5 Üst", ust, t[1]), ("2,5 Alt", 1 - ust, t[2])]
+    en_iyi_ = max(((e, p, o, p * o - 1) for e, p, o in adaylar), key=lambda x: x[3])
+    if en_iyi_[3] >= DEGER_ESIK:
+        m["deger"] = {"etiket": en_iyi_[0], "yuzde": round(en_iyi_[1] * 100), "oran": en_iyi_[2], "fark": round(en_iyi_[3] * 100)}
+
+
 def piyasayi_uygula(tum):
     sayac = 0
     toplam_sayac = 0
@@ -941,6 +977,7 @@ def piyasayi_uygula(tum):
             continue
         p = [1 / x for x in olay["f"]]
         t = sum(p)
+        deger_bul(m, olay)
         m["a"], m["b"], m["c"] = [round(100 * x / t) for x in p]
         sayac += 1
         if olay.get("t"):
@@ -1415,6 +1452,9 @@ select { font-size: 14px; padding: 9px 12px; background: var(--panel); color: va
 .tk-satir .dep { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tk-satir img { width: 24px; height: 24px; object-fit: contain; }
 .tk-satir .vs { color: var(--soluk); font-size: 11px; font-weight: 400; }
+.deger-rozet { display: inline-block; margin-top: 8px; padding: 3px 9px; border-radius: 999px; font-size: 11px; color: #ffd76a; background: rgba(255,200,60,0.10); border: 1px solid rgba(255,200,60,0.45); }
+.deger-rozet small { color: #aab4be; }
+.deger-not { margin: 8px 0 0; font-size: 12px; color: #ffd76a; }
 .form-satir { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
 .form { display: flex; justify-content: center; gap: 3px; min-height: 16px; }
 .fk { font-style: normal; width: 16px; height: 16px; border-radius: 3px; display: flex; align-items: center; justify-content: center; font-size: 9px; font-weight: 800; color: #04110a; }
