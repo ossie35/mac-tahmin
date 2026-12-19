@@ -278,7 +278,8 @@
      "zaman": "2026-12-19T21:00:00+01:00",
      "tahmin": "MS 1",
      "yuzde": 85,
-     "sonuc": null
+     "sonuc": true,
+     "skor": "3-0"
     }
    ]
   },
