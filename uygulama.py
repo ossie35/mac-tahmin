@@ -286,6 +286,106 @@ def halka_html(etiket, y, renk, alt=""):
     return f"<div class='hk-kol'>{ust}<div class='halka {HALKA_SINIF[renk]}' style='--p:{y}'><b>%{y}</b></div>{alt_html}</div>"
 
 
+# Eksik oyuncular: Fantasy Premier League'in açık API'si (anahtar gerekmez). Sadece Premier Lig.
+FPL_ADRES = "https://fantasy.premierleague.com/api/bootstrap-static/"
+FPL_DURUM = {"i": "sakat", "s": "cezalı", "d": "şüpheli"}
+FPL_EN_AZ_DAKIKA = 450  # sezonda en az 5 maçlık süre almış oyuncular "önemli" sayılır
+EKSIK_ADLAR = {"spurs": "tottenham hotspur", "wolves": "wolverhampton wanderers", "nott'm forest": "nottingham forest"}
+EKSIKLER = {}
+EKSIK_YUKLENDI = False
+
+
+def ad_belirteci(s):
+    s = (s or "").lower().strip()
+    s = EKSIK_ADLAR.get(s, s).replace(" utd", " united")
+    s = unicodedata.normalize("NFD", s)
+    s = "".join(c for c in s if not unicodedata.combining(c))
+    atlanan = {"fc", "cf", "afc", "ac", "as", "ssc", "sc", "fk", "sk", "the", "club", "de", "calcio", "1"}
+    return [t for t in re.sub(r"[^a-z0-9 ]", " ", s).split() if t not in atlanan]
+
+
+def ad_esles(a, b):
+    # Kısa adın tüm kelimeleri uzun adda varsa eşleşir ("Man City" ~ "Manchester City")
+    x, y = ad_belirteci(a), ad_belirteci(b)
+    if not x or not y:
+        return False
+    kisa, uzun = (x, y) if len(x) <= len(y) else (y, x)
+    return all(any(v == t or (len(t) >= 3 and v.startswith(t)) or (len(v) >= 3 and t.startswith(v)) for v in uzun) for t in kisa)
+
+
+def eksikleri_yukle():
+    global EKSIKLER, EKSIK_YUKLENDI
+    try:
+        r = requests.get(FPL_ADRES, timeout=30, headers={"User-Agent": "Mozilla/5.0"})
+        if r.status_code != 200:
+            print("Eksik oyuncu verisi alınamadı:", r.status_code)
+            return
+        veri = r.json()
+    except Exception as hata:
+        print("Eksik oyuncu verisi alınamadı:", hata)
+        return
+    takimlar = {t["id"]: t["name"] for t in veri.get("teams", [])}
+    sonuc = {}
+    for o in veri.get("elements", []):
+        if o.get("status") not in FPL_DURUM or (o.get("minutes") or 0) < FPL_EN_AZ_DAKIKA:
+            continue
+        sonuc.setdefault(takimlar.get(o["team"], "?"), []).append({
+            "ad": o.get("web_name", "?"),
+            "durum": o["status"],
+            "sans": o.get("chance_of_playing_next_round"),
+            "haber": o.get("news", ""),
+            "dk": o.get("minutes") or 0,
+        })
+    for liste in sonuc.values():
+        liste.sort(key=lambda x: -x["dk"])
+        del liste[6:]
+    EKSIKLER = sonuc
+    EKSIK_YUKLENDI = True
+    print(f"Eksik oyuncular alındı: {sum(len(v) for v in sonuc.values())} oyuncu, {len(sonuc)} takım")
+
+
+def takim_eksikleri(takim, lig):
+    # None: bu lig için veri yok. Liste: eksik oyuncular (boş olabilir).
+    if not EKSIK_YUKLENDI or lig != LIGLER.get("PL"):
+        return None
+    adaylar = [takim.get("name"), takim.get("shortName")]
+    for fpl_ad, liste in EKSIKLER.items():
+        if any(a and ad_esles(a, fpl_ad) for a in adaylar):
+            return liste
+    return []
+
+
+def oyuncu_yazisi(o):
+    yazi = FPL_DURUM[o["durum"]]
+    if o["durum"] == "d" and o.get("sans") is not None:
+        yazi += f" %{o['sans']}"
+    return yazi
+
+
+def eksik_html(takim, s):
+    liste = takim_eksikleri(takim, s["lig"])
+    if liste is None:
+        return ""
+    if not liste:
+        return "<div class='eksik-kutu'><span class='stat-key'>EKSİKLER:</span> <span class='eksik-yok'>Önemli eksik yok ✅</span></div>"
+    ogeler = "".join(
+        f"<li title='{kacis(o['haber'], quote=True)}'>{kacis(o['ad'])} <small class='e-{o['durum']}'>{oyuncu_yazisi(o)}</small></li>"
+        for o in liste
+    )
+    return f"<div class='eksik-kutu'><span class='stat-key'>EKSİKLER:</span><ul>{ogeler}</ul></div>"
+
+
+def eksik_rozeti(s):
+    ev = takim_eksikleri(s["ev"], s["lig"])
+    dep = takim_eksikleri(s["dep"], s["lig"])
+    if not ev and not dep:
+        return ""
+    def adlar(liste):
+        return ", ".join(o["ad"] for o in (liste or [])) or "-"
+    ipucu = kacis(f"Ev sahibi: {adlar(ev)} | Deplasman: {adlar(dep)}", quote=True)
+    return f"<div class='eksik-rozet' title='{ipucu}'>🩹 Eksik: <b>{len(ev or [])}</b> - <b>{len(dep or [])}</b></div>"
+
+
 def deger_rozeti(s):
     d = s.get("deger")
     if not d:
@@ -330,7 +430,7 @@ def kart_yap(s):
         f"<div class='mac'><div class='tk-satir'><span class='ev'>{ad_ev}</span><img src='{s['ev'].get('crest', '')}' alt=''>"
         f"<span class='vs'>vs</span><img src='{s['dep'].get('crest', '')}' alt=''><span class='dep'>{ad_dep}</span></div>"
         f"<div class='form-satir'><div class='form'>{form_kutulari(s.get('form_ev', ''))}</div>"
-        f"<div class='form'>{form_kutulari(s.get('form_dep', ''))}</div></div>{deger_rozeti(s)}</div>"
+        f"<div class='form'>{form_kutulari(s.get('form_dep', ''))}</div></div>{deger_rozeti(s)}{eksik_rozeti(s)}</div>"
     )
     satir += f"<div class='halkalar'>{halkalar}</div>"
     satir += (
@@ -527,7 +627,7 @@ def detay_kart(s):
             f"<div class='glass-subcard'><div class='subcard-team-header'><span class='mini-amblem'>{amblem(takim)}</span><span>{kacis(ad(takim))}</span></div>"
             f"<div class='stat-line'><span class='stat-key'>SON FORM:</span><span class='stat-val'>{form_yazisi(form)}</span></div>"
             f"<div class='stat-line'><span class='stat-key'>KAZANMA İHTİMALİ:</span><span class='stat-val {renk}'>%{yuzde}</span></div>"
-            f"<div class='stat-line'><span class='stat-key'>BEKLENEN GOL:</span><span class='stat-val'>{virgul(xg)}</span></div></div>"
+            f"<div class='stat-line'><span class='stat-key'>BEKLENEN GOL:</span><span class='stat-val'>{virgul(xg)}</span></div>{eksik_html(takim, s)}</div>"
         )
 
     h += "<div class='hero-bottom-grid'>"
@@ -549,6 +649,8 @@ def detay_kart(s):
         )
     h += "</div>"
     h += "<p class='mk-not'>* işaretli oranlar tahminidir (yüzdeden hesaplandı), bahis sitesi oranı değildir.</p>"
+    if EKSIK_YUKLENDI and s["lig"] == LIGLER.get("PL"):
+        h += "<p class='mk-not'>Eksik oyuncular: Fantasy Premier League verisi, sadece Premier Lig. Sezonda en az 5 maçlık süre almış oyuncular gösterilir.</p>"
     d = s.get("deger")
     if d:
         h += (
@@ -1353,6 +1455,7 @@ puan_secenekler = "".join(f"<option>{ad}</option>" for kod, ad in LIGLER.items()
 tum.sort(key=lambda s: s["zaman"])
 piyasayi_yukle()
 piyasayi_uygula(tum)
+eksikleri_yukle()
 
 kartlar = "".join(kart_yap(s) for s in tum)
 gecmis = gecmis_oku()
@@ -1458,6 +1561,14 @@ select { font-size: 14px; padding: 9px 12px; background: var(--panel); color: va
 .tk-satir .vs { color: var(--soluk); font-size: 11px; font-weight: 400; }
 .deger-rozet { display: inline-block; margin-top: 8px; padding: 3px 9px; border-radius: 999px; font-size: 11px; color: #ffd76a; background: rgba(255,200,60,0.10); border: 1px solid rgba(255,200,60,0.45); }
 .deger-rozet small { color: #aab4be; }
+.eksik-rozet { display: inline-block; margin: 8px 0 0 6px; padding: 3px 9px; border-radius: 999px; font-size: 11px; color: #ff9aa0; background: rgba(226,59,69,0.10); border: 1px solid rgba(226,59,69,0.45); }
+.eksik-kutu { margin-top: 10px; font-size: 12px; }
+.eksik-kutu ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.eksik-kutu li { display: flex; justify-content: space-between; gap: 8px; color: #e6edf3; }
+.eksik-kutu small { font-size: 11px; }
+.eksik-kutu .e-i, .eksik-kutu .e-s { color: #ff8a8f; }
+.eksik-kutu .e-d { color: #ffd76a; }
+.eksik-yok { color: var(--yesil); }
 .deger-not { margin: 8px 0 0; font-size: 12px; color: #ffd76a; }
 .form-satir { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
 .form { display: flex; justify-content: center; gap: 3px; min-height: 16px; }
