@@ -256,7 +256,8 @@
      "zaman": "2026-12-19T18:30:00+01:00",
      "tahmin": "1,5 Üst",
      "yuzde": 85,
-     "sonuc": null
+     "sonuc": true,
+     "skor": "2-1"
     },
     {
      "id": 565898,
