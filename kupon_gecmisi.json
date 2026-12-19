@@ -1,5 +1,5 @@
 {
- "parti": 2,
+ "parti": 3,
  "kuponlar": [
   {
    "parti": 1,
@@ -119,7 +119,8 @@
      "zaman": "2026-12-19T16:00:00+01:00",
      "tahmin": "MS 1",
      "yuzde": 56,
-     "sonuc": null
+     "sonuc": false,
+     "skor": "1-1"
     }
    ]
   },
@@ -236,6 +237,357 @@
      "zaman": "2027-01-19T21:00:00+01:00",
      "tahmin": "KG Var",
      "yuzde": 67,
+     "sonuc": null
+    }
+   ]
+  },
+  {
+   "parti": 3,
+   "grup": "Genel",
+   "no": 1,
+   "olusturma": "2026-12-19T18:25+01:00",
+   "toplam": 53.5,
+   "bacaklar": [
+    {
+     "id": 560700,
+     "lig": "Premier Lig",
+     "ev": "Liverpool",
+     "dep": "Tottenham",
+     "zaman": "2026-12-19T18:30:00+01:00",
+     "tahmin": "1,5 Üst",
+     "yuzde": 85,
+     "sonuc": null
+    },
+    {
+     "id": 565898,
+     "lig": "Bundesliga",
+     "ev": "RB Leipzig",
+     "dep": "Dortmund",
+     "zaman": "2026-12-19T18:30:00+01:00",
+     "tahmin": "KG Var",
+     "yuzde": 74,
+     "sonuc": null
+    },
+    {
+     "id": 564793,
+     "lig": "La Liga",
+     "ev": "Barça",
+     "dep": "Real Sociedad",
+     "zaman": "2026-12-19T21:00:00+01:00",
+     "tahmin": "MS 1",
+     "yuzde": 85,
+     "sonuc": null
+    }
+   ]
+  },
+  {
+   "parti": 3,
+   "grup": "Genel",
+   "no": 2,
+   "olusturma": "2026-12-19T18:25+01:00",
+   "toplam": 44.8,
+   "bacaklar": [
+    {
+     "id": 560699,
+     "lig": "Premier Lig",
+     "ev": "Arsenal",
+     "dep": "Man United",
+     "zaman": "2026-12-20T17:30:00+01:00",
+     "tahmin": "1,5 Üst",
+     "yuzde": 86,
+     "sonuc": null
+    },
+    {
+     "id": 558483,
+     "lig": "Serie A",
+     "ev": "Atalanta",
+     "dep": "Napoli",
+     "zaman": "2026-12-20T20:45:00+01:00",
+     "tahmin": "KG Var",
+     "yuzde": 66,
+     "sonuc": null
+    },
+    {
+     "id": 564796,
+     "lig": "La Liga",
+     "ev": "Deportivo",
+     "dep": "Real Madrid",
+     "zaman": "2026-12-20T21:00:00+01:00",
+     "tahmin": "MS 2",
+     "yuzde": 79,
+     "sonuc": null
+    }
+   ]
+  },
+  {
+   "parti": 3,
+   "grup": "Genel",
+   "no": 3,
+   "olusturma": "2026-12-19T18:25+01:00",
+   "toplam": 39.9,
+   "bacaklar": [
+    {
+     "id": 560693,
+     "lig": "Premier Lig",
+     "ev": "Brighton Hove",
+     "dep": "Ipswich Town",
+     "zaman": "2026-12-20T15:00:00+01:00",
+     "tahmin": "MS 1",
+     "yuzde": 73,
+     "sonuc": null
+    },
+    {
+     "id": 1401888215,
+     "lig": "Süper Lig",
+     "ev": "Besiktas",
+     "dep": "Caykur Rizespor",
+     "zaman": "2026-12-20T17:00:00+01:00",
+     "tahmin": "1,5 Üst",
+     "yuzde": 84,
+     "sonuc": null
+    },
+    {
+     "id": 565900,
+     "lig": "Bundesliga",
+     "ev": "Union Berlin",
+     "dep": "Hoffenheim",
+     "zaman": "2026-12-20T17:30:00+01:00",
+     "tahmin": "KG Var",
+     "yuzde": 65,
+     "sonuc": null
+    }
+   ]
+  },
+  {
+   "parti": 3,
+   "grup": "Genel",
+   "no": 4,
+   "olusturma": "2026-12-19T18:25+01:00",
+   "toplam": 31.5,
+   "bacaklar": [
+    {
+     "id": 1401888362,
+     "lig": "Süper Lig",
+     "ev": "Genclerbirli",
+     "dep": "Çorum FK",
+     "zaman": "2026-12-20T11:30:00+01:00",
+     "tahmin": "KG Var",
+     "yuzde": 63,
+     "sonuc": null
+    },
+    {
+     "id": 564795,
+     "lig": "La Liga",
+     "ev": "Rayo Vallecano",
+     "dep": "Málaga",
+     "zaman": "2026-12-20T14:00:00+01:00",
+     "tahmin": "MS 1",
+     "yuzde": 61,
+     "sonuc": null
+    },
+    {
+     "id": 565897,
+     "lig": "Bundesliga",
+     "ev": "Freiburg",
+     "dep": "Stuttgart",
+     "zaman": "2026-12-20T15:30:00+01:00",
+     "tahmin": "1,5 Üst",
+     "yuzde": 82,
+     "sonuc": null
+    }
+   ]
+  },
+  {
+   "parti": 3,
+   "grup": "Genel",
+   "no": 5,
+   "olusturma": "2026-12-19T18:25+01:00",
+   "toplam": 26.8,
+   "bacaklar": [
+    {
+     "id": 1401888214,
+     "lig": "Süper Lig",
+     "ev": "Samsunspor",
+     "dep": "Gaziantep",
+     "zaman": "2026-12-20T14:00:00+01:00",
+     "tahmin": "1,5 Üst",
+     "yuzde": 80,
+     "sonuc": null
+    },
+    {
+     "id": 564790,
+     "lig": "La Liga",
+     "ev": "Alavés",
+     "dep": "Elche",
+     "zaman": "2026-12-20T18:30:00+01:00",
+     "tahmin": "MS 1",
+     "yuzde": 54,
+     "sonuc": null
+    },
+    {
+     "id": 565893,
+     "lig": "Bundesliga",
+     "ev": "Schalke",
+     "dep": "M'gladbach",
+     "zaman": "2026-12-20T19:30:00+01:00",
+     "tahmin": "KG Var",
+     "yuzde": 62,
+     "sonuc": null
+    }
+   ]
+  },
+  {
+   "parti": 3,
+   "grup": "Genel",
+   "no": 6,
+   "olusturma": "2026-12-19T18:25+01:00",
+   "toplam": 25.9,
+   "bacaklar": [
+    {
+     "id": 1401888220,
+     "lig": "Süper Lig",
+     "ev": "Trabzonspor",
+     "dep": "Kocaelispor",
+     "zaman": "2026-12-21T18:00:00+01:00",
+     "tahmin": "MS 1",
+     "yuzde": 52,
+     "sonuc": null
+    },
+    {
+     "id": 564788,
+     "lig": "La Liga",
+     "ev": "Athletic",
+     "dep": "Real Betis",
+     "zaman": "2026-12-21T21:00:00+01:00",
+     "tahmin": "1,5 Üst",
+     "yuzde": 79,
+     "sonuc": null
+    },
+    {
+     "id": 560701,
+     "lig": "Premier Lig",
+     "ev": "Chelsea",
+     "dep": "Aston Villa",
+     "zaman": "2026-12-21T21:00:00+01:00",
+     "tahmin": "KG Var",
+     "yuzde": 63,
+     "sonuc": null
+    }
+   ]
+  },
+  {
+   "parti": 3,
+   "grup": "Genel",
+   "no": 7,
+   "olusturma": "2026-12-19T18:25+01:00",
+   "toplam": 22.0,
+   "bacaklar": [
+    {
+     "id": 560705,
+     "lig": "Premier Lig",
+     "ev": "Everton",
+     "dep": "Sunderland",
+     "zaman": "2026-12-26T16:00:00+01:00",
+     "tahmin": "MS 1",
+     "yuzde": 51,
+     "sonuc": null
+    },
+    {
+     "id": 560708,
+     "lig": "Premier Lig",
+     "ev": "Fulham",
+     "dep": "Brighton Hove",
+     "zaman": "2026-12-26T16:00:00+01:00",
+     "tahmin": "1,5 Üst",
+     "yuzde": 77,
+     "sonuc": null
+    },
+    {
+     "id": 560709,
+     "lig": "Premier Lig",
+     "ev": "Tottenham",
+     "dep": "Bournemouth",
+     "zaman": "2026-12-26T16:00:00+01:00",
+     "tahmin": "KG Var",
+     "yuzde": 56,
+     "sonuc": null
+    }
+   ]
+  },
+  {
+   "parti": 3,
+   "grup": "Genel",
+   "no": 8,
+   "olusturma": "2026-12-19T18:25+01:00",
+   "toplam": 19.4,
+   "bacaklar": [
+    {
+     "id": 558487,
+     "lig": "Serie A",
+     "ev": "Torino",
+     "dep": "Cagliari",
+     "zaman": "2026-12-20T15:00:00+01:00",
+     "tahmin": "MS 1",
+     "yuzde": 48,
+     "sonuc": null
+    },
+    {
+     "id": 558488,
+     "lig": "Serie A",
+     "ev": "Venezia FC",
+     "dep": "Monza",
+     "zaman": "2026-12-20T15:00:00+01:00",
+     "tahmin": "1,5 Üst",
+     "yuzde": 75,
+     "sonuc": null
+    },
+    {
+     "id": 558485,
+     "lig": "Serie A",
+     "ev": "Genoa",
+     "dep": "Udinese",
+     "zaman": "2026-12-20T18:00:00+01:00",
+     "tahmin": "KG Yok",
+     "yuzde": 54,
+     "sonuc": null
+    }
+   ]
+  },
+  {
+   "parti": 3,
+   "grup": "Genel",
+   "no": 9,
+   "olusturma": "2026-12-19T18:25+01:00",
+   "toplam": 17.8,
+   "bacaklar": [
+    {
+     "id": 558484,
+     "lig": "Serie A",
+     "ev": "Fiorentina",
+     "dep": "Bologna",
+     "zaman": "2026-12-20T12:30:00+01:00",
+     "tahmin": "KG Var",
+     "yuzde": 53,
+     "sonuc": null
+    },
+    {
+     "id": 560697,
+     "lig": "Premier Lig",
+     "ev": "Sunderland",
+     "dep": "Crystal Palace",
+     "zaman": "2026-12-20T15:00:00+01:00",
+     "tahmin": "1,5 Üst",
+     "yuzde": 73,
+     "sonuc": null
+    },
+    {
+     "id": 564794,
+     "lig": "La Liga",
+     "ev": "Celta",
+     "dep": "Atleti",
+     "zaman": "2026-12-20T16:15:00+01:00",
+     "tahmin": "MS 2",
+     "yuzde": 46,
      "sonuc": null
     }
    ]
