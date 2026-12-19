@@ -317,7 +317,7 @@ def kart_yap(s):
         return f"<div class='kb{vurgu}'><span class='kb-et'>{baslik}</span><b>{etiket}</b><small>(%{y})</small></div>"
 
     guven = en_iyi_secim[1]
-    satir = f"<div class='satir' data-id='{s['id']}' tabindex='0' role='button' data-lig='{s['lig']}' data-bas='{int(s['zaman'].timestamp() * 1000)}' data-gun='{s['zaman'].date().isoformat()}' data-ara='{ara}'>"
+    satir = f"<div class='satir' data-id='{s['id']}' tabindex='0' role='button' data-lig='{s['lig']}' data-bas='{int(s['zaman'].timestamp() * 1000)}' data-gun='{s['zaman'].date().isoformat()}' data-ara='{ara}' data-guven='{guven}' data-en='{kacis(en_iyi_secim[0], quote=True)}' data-deger='{1 if s.get('deger') else 0}'>"
     satir += (
         f"<div class='tarih'><b>{saat}</b><small>{gun}</small>"
         f"<span class='lig-hap'><img src='{bayrak}' alt=''>{kacis(s['lig'])}</span></div>"
@@ -1478,6 +1478,14 @@ select { font-size: 14px; padding: 9px 12px; background: var(--panel); color: va
 .kb-et { display: block; font-size: 9px; color: var(--soluk); margin-bottom: 3px; }
 .kb b { display: block; font-size: 11px; line-height: 1.15; }
 .kb small { display: block; font-size: 9px; color: #aab4be; margin-top: 2px; }
+.filtre-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; margin: 0 0 14px; padding: 10px 12px; border-radius: 12px; background: var(--panel); border: 1px solid var(--cizgi); font-size: 13px; color: #aab4be; }
+.filtre-bar label { display: flex; align-items: center; gap: 8px; }
+.filtre-bar select { padding: 6px 8px; font-size: 13px; }
+.filtre-bar .f-onay { cursor: pointer; color: #ffd76a; }
+.filtre-bar input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--yesil); }
+.f-temizle { margin-left: auto; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--cizgi); background: var(--panel2); color: var(--yazi); font-size: 13px; font-family: inherit; cursor: pointer; }
+.f-temizle[hidden] { display: none; }
+.f-temizle:hover { border-color: var(--yesil); }
 .bos-mesaj { display: none; text-align: center; color: var(--soluk); padding: 34px 0; }
 
 /* sag kupon paneli */
@@ -1723,6 +1731,12 @@ body.kilit { overflow: hidden; }
 <section class="gorunum acik" id="v-maclar">
 <div class="bolum-baslik"><h2><i class="nokta"></i>Yaklaşan Maçlar<span class="sayi" id="sayi">0</span></h2>
 <select id="lig" onchange="filtrele()"><option>Tüm ligler</option>@@SECENEKLER@@</select></div>
+<div class="filtre-bar">
+<label>Güven <select id="f-guven" onchange="filtrele()"><option value="0">Hepsi</option><option value="55">%55 ve üstü</option><option value="65">%65 ve üstü</option><option value="75">%75 ve üstü</option></select></label>
+<label>En iyi tahmin <select id="f-tahmin" onchange="filtrele()"><option value="">Hepsi</option><option>MS 1</option><option>MS X</option><option>MS 2</option><option>2,5 Üst</option><option>2,5 Alt</option><option>KG Var</option><option>KG Yok</option></select></label>
+<label class="f-onay"><input type="checkbox" id="f-deger" onchange="filtrele()"> 💎 Sadece değerli</label>
+<button type="button" class="f-temizle" id="f-temizle" onclick="filtreTemizle()" hidden>Temizle</button>
+</div>
 <div class="tablo-kap"><div class="tablo-ic">
 @@KARTLAR@@
 <div class="bos-mesaj" id="bos">Bu filtreye uygun maç yok.</div>
@@ -1779,9 +1793,20 @@ function puanSec() {
   var t = document.querySelectorAll(".puan-lig");
   for (var j = 0; j < t.length; j++) t[j].style.display = t[j].dataset.lig === secim ? "" : "none";
 }
+function filtreTemizle() {
+  document.getElementById("f-guven").value = "0";
+  document.getElementById("f-tahmin").value = "";
+  document.getElementById("f-deger").checked = false;
+  filtrele();
+}
 function filtrele() {
   var lig = document.getElementById("lig").value;
   var ara = document.getElementById("ara").value.toLowerCase().trim();
+  var minGuven = Number(document.getElementById("f-guven").value);
+  var tahmin = document.getElementById("f-tahmin").value;
+  var sadeceDeger = document.getElementById("f-deger").checked;
+  var tm = document.getElementById("f-temizle");
+  if (tm) tm.hidden = !(minGuven || tahmin || sadeceDeger);
   var satirlar = document.querySelectorAll(".satir");
   var gorunen = 0;
   for (var i = 0; i < satirlar.length; i++) {
@@ -1790,7 +1815,10 @@ function filtrele() {
     var goster_ = !basladi
       && (lig === "Tüm ligler" || s.dataset.lig === lig)
       && (gunDeger === "" || s.dataset.gun === gunDeger)
-      && (ara === "" || s.dataset.ara.indexOf(ara) !== -1);
+      && (ara === "" || s.dataset.ara.indexOf(ara) !== -1)
+      && Number(s.dataset.guven) >= minGuven
+      && (tahmin === "" || s.dataset.en === tahmin)
+      && (!sadeceDeger || s.dataset.deger === "1");
     s.style.display = goster_ ? "" : "none";
     if (goster_) gorunen++;
   }
