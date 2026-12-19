@@ -46,6 +46,10 @@ BAYRAK = {"PL": "gb-eng", "PD": "es", "SA": "it", "BL1": "de", "CL": "eu", "TR1"
 ESPN_LIGLER = {"TR1": "tur.1"}
 ESPN_ADRES = "https://site.api.espn.com/apis"
 
+# Canlı kupon takibi: tarayıcı, bu liglerin ESPN skor tablosundan canlı skoru çeker
+CANLI_SLUG = {"PL": "eng.1", "PD": "esp.1", "SA": "ita.1", "BL1": "ger.1", "FL1": "fra.1", "CL": "uefa.champions", "EL": "uefa.europa", "TR1": "tur.1"}
+CANLI_LIG = {LIGLER[k]: v for k, v in CANLI_SLUG.items() if k in LIGLER}
+
 
 def poisson(k, ort):
     return math.exp(-ort) * ort**k / math.factorial(k)
@@ -540,7 +544,7 @@ def detay_kart(s):
         alt = f"%{y} olasılık" if grup != "gol" else f"Beklenen toplam gol {virgul(ev_xg + dep_xg)}"
         h += (
             f"<button type='button' class='odd-btn' data-id='{s['id']}' data-grup='{grup}' data-pick='{etiket}' data-oran='{oran:.2f}' data-yazi='{yazi}' data-yuzde='{y}' data-lig='{kacis(s['lig'])}' "
-            f"data-ev='{ad_ev}' data-dep='{ad_dep}' data-bas='{int(s['zaman'].timestamp() * 1000)}'>"
+            f"data-ev='{ad_ev}' data-dep='{ad_dep}' data-evtam='{kacis(s['ev']['name'], quote=True)}' data-deptam='{kacis(s['dep']['name'], quote=True)}' data-bas='{int(s['zaman'].timestamp() * 1000)}'>"
             f"<span class='odd-btn-label'>{baslik}</span><span class='odd-btn-val'>{yazi}</span><span class='odd-btn-sub'>{alt}</span></button>"
         )
     h += "</div>"
@@ -1649,6 +1653,11 @@ body.kilit { overflow: hidden; }
 .kayit-durum.yatti { color: var(--kirmizi); }
 .kayit-mac { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 9px 0; border-bottom: 1px solid var(--cizgi); font-size: 14px; }
 .kayit-mac small { grid-column: 1 / -1; color: var(--soluk); font-size: 11px; }
+.kayit-mac .canli-mac { color: #ffd76a; font-size: 12px; font-weight: 600; }
+.kayit-mac .canli-mac.canli { color: #ff8a8f; }
+.canli-mac[hidden] { display: none; }
+.kayit-canli { margin-top: 8px; padding: 6px 10px; border-radius: 8px; background: rgba(226,59,69,0.12); border: 1px solid rgba(226,59,69,0.45); color: #ff8a8f; font-size: 13px; font-weight: 700; }
+.kayit-canli[hidden] { display: none; }
 .kayit-mac .p { font-weight: 700; color: var(--yesil); text-align: right; white-space: nowrap; }
 .kayit-alt { display: flex; justify-content: space-between; gap: 10px; margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: linear-gradient(135deg, #0b2a1b, #0f3a2a); border: 1px solid rgba(34,224,111,0.35); font-size: 13px; color: #cbd5df; }
 .kayit-alt b { color: var(--yesil); font-size: 16px; }
@@ -1847,7 +1856,7 @@ function kuponaEkleCikar(btn) {
   var eklendi = true;
   if (kupondaMi(d)) { kupon.splice(i, 1); eklendi = false; }
   else {
-    var yeni = { id: d.id, grup: d.grup, pick: d.pick, oran: parseFloat(d.oran), ev: d.ev, dep: d.dep, bas: Number(d.bas), yuzde: parseFloat(d.yuzde), lig: d.lig };
+    var yeni = { id: d.id, grup: d.grup, pick: d.pick, oran: parseFloat(d.oran), ev: d.ev, dep: d.dep, evT: d.evtam, depT: d.deptam, bas: Number(d.bas), yuzde: parseFloat(d.yuzde), lig: d.lig };
     if (i !== -1) kupon[i] = yeni; else kupon.push(yeni);
   }
   kuponKaydet();
@@ -1940,6 +1949,119 @@ function kasaKutusu() {
   kap.appendChild(izg);
   return kap;
 }
+var CANLI_LIG = @@CANLILIG@@;
+var CANLI = {};
+var canliMesgul = false;
+function adBelirteci(s) {
+  var at = ["fc", "cf", "afc", "ac", "as", "ssc", "sc", "fk", "sk", "the", "club", "de", "calcio", "1"];
+  return (s || "").toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").replace(/[^a-z0-9 ]/g, " ")
+    .split(/\\s+/).filter(function (t) { return t && at.indexOf(t) === -1; });
+}
+function adEsles(a, b) {
+  // Kısa olan adın tüm kelimeleri uzun olanda varsa eşleşir ("Man City" ~ "Manchester City")
+  var x = adBelirteci(a), y = adBelirteci(b);
+  if (!x.length || !y.length) return false;
+  var k = x.length <= y.length ? x : y, u = x.length <= y.length ? y : x;
+  return k.every(function (t) {
+    return u.some(function (v) { return v === t || (t.length >= 3 && v.indexOf(t) === 0) || (v.length >= 3 && t.indexOf(v) === 0); });
+  });
+}
+function kuralTut(pick, e, d) {
+  var t = e + d;
+  var kur = { "MS 1": e > d, "MS X": e === d, "MS 2": e < d, "1,5 Üst": t >= 2, "1,5 Alt": t <= 1,
+    "2,5 Üst": t >= 3, "2,5 Alt": t <= 2, "KG Var": e > 0 && d > 0, "KG Yok": e === 0 || d === 0 };
+  return !!kur[pick];
+}
+function canliAdaylar() {
+  var l = [], simdi = Date.now();
+  kayitli.forEach(function (k) {
+    k.maclar.forEach(function (m) {
+      if (SONUCLAR[m.id] || !CANLI_LIG[m.lig]) return;
+      if (simdi < m.bas - 5 * 60000 || simdi > m.bas + 5 * 3600000) return;
+      l.push(m);
+    });
+  });
+  return l;
+}
+function canliOlayBul(olaylar, m) {
+  for (var i = 0; i < olaylar.length; i++) {
+    try {
+      var o = olaylar[i], rek = o.competitions[0].competitors;
+      var ev = rek.filter(function (c) { return c.homeAway === "home"; })[0];
+      var dep = rek.filter(function (c) { return c.homeAway === "away"; })[0];
+      if (!ev || !dep) continue;
+      var evOk = adEsles(m.evT || m.ev, ev.team.displayName) || adEsles(m.ev, ev.team.displayName);
+      var depOk = adEsles(m.depT || m.dep, dep.team.displayName) || adEsles(m.dep, dep.team.displayName);
+      if (!evOk || !depOk) continue;
+      var st = o.competitions[0].status || o.status;
+      return { durum: st.type.state, dakika: st.displayClock || "", e: parseInt(ev.score, 10) || 0, d: parseInt(dep.score, 10) || 0 };
+    } catch (x) {}
+  }
+  return null;
+}
+function canliGuncelle() {
+  if (!window.fetch || canliMesgul) return;
+  var ad = canliAdaylar();
+  if (!ad.length) return;
+  var ligler = {};
+  ad.forEach(function (m) { ligler[CANLI_LIG[m.lig]] = 1; });
+  function t(d) { return d.getUTCFullYear() + ("0" + (d.getUTCMonth() + 1)).slice(-2) + ("0" + d.getUTCDate()).slice(-2); }
+  var aralik = t(new Date(Date.now() - 86400000)) + "-" + t(new Date());
+  canliMesgul = true;
+  var isler = Object.keys(ligler).map(function (slug) {
+    return fetch("https://site.api.espn.com/apis/site/v2/sports/soccer/" + slug + "/scoreboard?dates=" + aralik)
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (j) { return { slug: slug, olaylar: j && j.events ? j.events : [] }; })
+      .catch(function () { return { slug: slug, olaylar: [] }; });
+  });
+  Promise.all(isler).then(function (sonuc) {
+    var harita = {};
+    sonuc.forEach(function (s) { harita[s.slug] = s.olaylar; });
+    ad.forEach(function (m) {
+      var o = canliOlayBul(harita[CANLI_LIG[m.lig]] || [], m);
+      if (o) CANLI[m.id] = o;
+    });
+    canliMesgul = false;
+    canliYaz();
+  }, function () { canliMesgul = false; });
+}
+function canliYaz() {
+  var alan = document.getElementById("kuponum-liste");
+  if (!alan) return;
+  var satirlar = alan.querySelectorAll(".kayit-mac");
+  for (var i = 0; i < satirlar.length; i++) {
+    var r = satirlar[i], k = kayitli[Number(r.dataset.k)];
+    var el = r.querySelector(".canli-mac");
+    if (!k || !el) continue;
+    var m = k.maclar[Number(r.dataset.i)], c = CANLI[m.id];
+    if (!c || SONUCLAR[m.id] || c.durum === "pre") { el.hidden = true; el.textContent = ""; continue; }
+    var tut = kuralTut(m.pick, c.e, c.d);
+    el.hidden = false;
+    if (c.durum === "in") {
+      el.className = "canli-mac canli";
+      el.textContent = "🔴 CANLI " + c.dakika + " · " + c.e + "-" + c.d + " · " + (tut ? "şu an tutuyor ✅" : "şu an tutmuyor ❌");
+    } else {
+      el.className = "canli-mac";
+      el.textContent = "Bitti " + c.e + "-" + c.d + (tut ? " ✅" : " ❌") + " · kesin sonuç sonra güncellenir";
+    }
+  }
+  var kartlar = alan.querySelectorAll(".kayit-canli");
+  for (var j = 0; j < kartlar.length; j++) {
+    var kk = kayitli[Number(kartlar[j].dataset.k)];
+    if (!kk) continue;
+    var canli = 0, tutan = 0, tutmayan = 0;
+    kk.maclar.forEach(function (m2) {
+      var s = secimSonucu(m2);
+      if (s) { if (s.tuttu) tutan++; else tutmayan++; return; }
+      var c2 = CANLI[m2.id];
+      if (!c2 || c2.durum === "pre") return;
+      if (c2.durum === "in") canli++;
+      if (kuralTut(m2.pick, c2.e, c2.d)) tutan++; else tutmayan++;
+    });
+    kartlar[j].hidden = canli === 0;
+    kartlar[j].textContent = "🔴 " + canli + " maç canlı · şu an " + tutan + " tutuyor, " + tutmayan + " tutmuyor";
+  }
+}
 function kayitliCiz() {
   var alan = document.getElementById("kuponum-liste");
   alan.textContent = "";
@@ -1956,7 +2078,7 @@ function kayitliCiz() {
   }
   alan.appendChild(kasaKutusu());
   var izgara = document.createElement("div"); izgara.className = "kayit-izgara";
-  kayitli.forEach(function (k) {
+  kayitli.forEach(function (k, ki) {
     var kart = document.createElement("div"); kart.className = "kayit";
     var ust = document.createElement("div"); ust.className = "kayit-ust";
     var tar = document.createElement("span"); tar.textContent = "Kaydedildi: " + saatYaz(k.t);
@@ -1969,14 +2091,17 @@ function kayitliCiz() {
     else if (sonuclar.every(function (x) { return x; })) { durum.textContent = "✅ Tuttu"; durum.className += " tuttu"; }
     else durum.textContent = "⏳ Bekliyor";
     ust.appendChild(tar); ust.appendChild(durum); ust.appendChild(sil); kart.appendChild(ust);
-    k.maclar.forEach(function (m) {
-      var r = document.createElement("div"); r.className = "kayit-mac";
+    var cs = document.createElement("div"); cs.className = "kayit-canli"; cs.dataset.k = ki; cs.hidden = true;
+    kart.appendChild(cs);
+    k.maclar.forEach(function (m, mi) {
+      var r = document.createElement("div"); r.className = "kayit-mac"; r.dataset.k = ki; r.dataset.i = mi;
       var ad = document.createElement("b"); ad.textContent = m.ev + " - " + m.dep;
       var pk = document.createElement("span"); pk.className = "p"; pk.textContent = m.pick + " @ " + m.oran.toFixed(2);
       var al = document.createElement("small"); al.textContent = saatYaz(m.bas) + (m.lig ? " · " + m.lig : "");
       var so = secimSonucu(m);
       if (so) al.textContent += " · Skor " + so.skor + (so.tuttu ? " ✅" : " ❌");
-      r.appendChild(ad); r.appendChild(pk); r.appendChild(al); kart.appendChild(r);
+      var cm = document.createElement("small"); cm.className = "canli-mac"; cm.hidden = true;
+      r.appendChild(ad); r.appendChild(pk); r.appendChild(al); r.appendChild(cm); kart.appendChild(r);
     });
     var alt = document.createElement("div"); alt.className = "kayit-alt";
     var o = document.createElement("span"); o.textContent = "Toplam oran ";
@@ -2003,6 +2128,7 @@ function kayitliCiz() {
     izgara.appendChild(kart);
   });
   alan.appendChild(izgara);
+  canliYaz();
 }
 function kuponuKaydet() {
   if (!kupon.length) return;
@@ -2106,6 +2232,9 @@ document.addEventListener("mousemove", function (e) {
 kuponCiz();
 puanSec();
 filtrele();
+canliGuncelle();
+setInterval(function () { if (!document.hidden) canliGuncelle(); }, 60000);
+document.addEventListener("visibilitychange", function () { if (!document.hidden) canliGuncelle(); });
 setInterval(filtrele, 60000);
 </script>
 </body>
@@ -2137,7 +2266,7 @@ for anahtar, deger in IKONLAR.items():
 sayfa = (sayfa.replace("@@ZAMAN@@", zaman).replace("@@GUNLER@@", gun_dugmeleri).replace("@@SECENEKLER@@", secenekler)
          .replace("@@KUPONLAR@@", kuponlar_html or bos_kupon).replace("@@PERFORMANS@@", PERF or bos_kupon)
          .replace("@@PUANSEC@@", puan_secenekler).replace("@@PUANLAR@@", puan_icerik).replace("@@KARTLAR@@", kartlar).replace("@@SABLONLAR@@", sablonlar))
-sayfa = sayfa.replace("@@SONUCLAR@@", json.dumps(SONUCLAR))
+sayfa = sayfa.replace("@@SONUCLAR@@", json.dumps(SONUCLAR)).replace("@@CANLILIG@@", json.dumps(CANLI_LIG, ensure_ascii=False))
 
 with open("tahmin.html", "w", encoding="utf-8") as f:
     f.write(sayfa)
