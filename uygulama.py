@@ -1644,6 +1644,17 @@ body.kilit { overflow: hidden; }
 .kayit-mac .p { font-weight: 700; color: var(--yesil); text-align: right; white-space: nowrap; }
 .kayit-alt { display: flex; justify-content: space-between; gap: 10px; margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: linear-gradient(135deg, #0b2a1b, #0f3a2a); border: 1px solid rgba(34,224,111,0.35); font-size: 13px; color: #cbd5df; }
 .kayit-alt b { color: var(--yesil); font-size: 16px; }
+.kayit-bahis { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; font-size: 13px; color: #cbd5df; }
+.kayit-bahis input { width: 90px; margin-left: 6px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--cizgi); background: var(--panel2); color: var(--yazi); font-size: 14px; }
+.kayit-kar { font-size: 15px; }
+.kasa { margin: 0 0 20px; padding: 14px; border-radius: 14px; background: linear-gradient(180deg, #0d1822, #0a131b); border: 1px solid var(--cizgi); }
+.kasa-baslik { margin: 0 0 10px; font-family: 'Exo 2', sans-serif; font-size: 18px; color: var(--yesil); }
+.kasa-izgara { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.kasa-kutu { padding: 10px; border-radius: 10px; background: var(--panel2); border: 1px solid var(--cizgi); text-align: center; }
+.kasa-kutu small { display: block; color: var(--soluk); font-size: 11px; margin-bottom: 4px; }
+.kasa-kutu b { font-size: 17px; }
+.kasa-art { color: var(--yesil); }
+.kasa-eks { color: var(--kirmizi); }
 .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 80; display: none; padding: 12px 20px; border-radius: 12px; background: #0f3a2a; border: 1px solid rgba(34,224,111,0.5); color: white; font-size: 14px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
 .toast.acik { display: block; }
 @media (max-width: 860px) { .toast { bottom: 96px; } }
@@ -1845,6 +1856,62 @@ function kuponCiz() {
   panelCiz(document.getElementById("sag"), false);
   kayitliCiz();
 }
+function kuponDurumu(k) {
+  var s = k.maclar.map(secimSonucu);
+  if (s.some(function (x) { return x && !x.tuttu; })) return "yatti";
+  if (s.every(function (x) { return x; })) return "tuttu";
+  return "bekliyor";
+}
+function paraYaz(x) {
+  return x.toLocaleString("tr-TR", { maximumFractionDigits: 2 });
+}
+function kuponKari(k) {
+  // Sonuçlanmış ve tutarı girilmiş kupon için net kâr/zarar. Aksi halde null.
+  if (!(k.bahis > 0)) return null;
+  var d = kuponDurumu(k);
+  if (d === "tuttu") return k.bahis * (k.oran - 1);
+  if (d === "yatti") return -k.bahis;
+  return null;
+}
+function kasaOzeti() {
+  var o = { net: 0, yatirilan: 0, bekleyen: 0, tuttu: 0, yatti: 0, tutarli: 0 };
+  kayitli.forEach(function (k) {
+    if (!(k.bahis > 0)) return;
+    o.tutarli++;
+    var d = kuponDurumu(k);
+    if (d === "bekliyor") { o.bekleyen += k.bahis; return; }
+    o.yatirilan += k.bahis;
+    o.net += kuponKari(k);
+    if (d === "tuttu") o.tuttu++; else o.yatti++;
+  });
+  o.roi = o.yatirilan > 0 ? (o.net / o.yatirilan) * 100 : null;
+  return o;
+}
+function kasaKutusu() {
+  var o = kasaOzeti();
+  var kap = document.createElement("div"); kap.className = "kasa";
+  var bas = document.createElement("h3"); bas.className = "kasa-baslik"; bas.textContent = "💰 Kasa";
+  kap.appendChild(bas);
+  if (!o.tutarli) {
+    var p = document.createElement("p"); p.className = "kp-bos";
+    p.textContent = "Kayıtlı kuponlara yatırdığın tutarı yaz. Kâr ve zarar burada görünür.";
+    kap.appendChild(p); return kap;
+  }
+  var izg = document.createElement("div"); izg.className = "kasa-izgara";
+  function kutu(etiket, deger, sinif) {
+    var k = document.createElement("div"); k.className = "kasa-kutu";
+    var e = document.createElement("small"); e.textContent = etiket;
+    var d = document.createElement("b"); d.textContent = deger; if (sinif) d.className = sinif;
+    k.appendChild(e); k.appendChild(d); izg.appendChild(k);
+  }
+  kutu("Net kâr / zarar", (o.net > 0 ? "+" : "") + paraYaz(o.net), o.net > 0 ? "kasa-art" : (o.net < 0 ? "kasa-eks" : ""));
+  kutu("Getiri (ROI)", o.roi === null ? "-" : (o.roi > 0 ? "+" : "") + "%" + paraYaz(o.roi), o.roi > 0 ? "kasa-art" : (o.roi < 0 ? "kasa-eks" : ""));
+  kutu("Sonuçlanan tutar", paraYaz(o.yatirilan));
+  kutu("Bekleyen tutar", paraYaz(o.bekleyen));
+  kutu("Tutan / Yatan", o.tuttu + " / " + o.yatti);
+  kap.appendChild(izg);
+  return kap;
+}
 function kayitliCiz() {
   var alan = document.getElementById("kuponum-liste");
   alan.textContent = "";
@@ -1859,6 +1926,7 @@ function kayitliCiz() {
     p.textContent = "Henüz kayıtlı kupon yok. Maçlara tıklayıp tahmin ekle, sonra Kaydet düğmesine bas.";
     alan.appendChild(p); return;
   }
+  alan.appendChild(kasaKutusu());
   var izgara = document.createElement("div"); izgara.className = "kayit-izgara";
   kayitli.forEach(function (k) {
     var kart = document.createElement("div"); kart.className = "kayit";
@@ -1888,6 +1956,22 @@ function kayitliCiz() {
     var ih = document.createElement("span"); ih.textContent = "Tutma ihtimali ";
     var ib = document.createElement("b"); ib.textContent = k.ihtimal === null || k.ihtimal === undefined ? "-" : "%" + k.ihtimal; ih.appendChild(ib);
     alt.appendChild(o); alt.appendChild(ih); kart.appendChild(alt);
+    var bh = document.createElement("div"); bh.className = "kayit-bahis";
+    var bet = document.createElement("label"); bet.textContent = "Yatırılan tutar ";
+    var gir = document.createElement("input"); gir.type = "number"; gir.min = "0"; gir.step = "any"; gir.inputMode = "decimal";
+    gir.placeholder = "0"; gir.value = k.bahis > 0 ? k.bahis : "";
+    gir.setAttribute("aria-label", "Kupona yatırılan tutar");
+    gir.onchange = function () {
+      var v = parseFloat(gir.value);
+      if (v > 0) k.bahis = v; else delete k.bahis;
+      kayitliKaydet(); kayitliCiz();
+    };
+    bet.appendChild(gir); bh.appendChild(bet);
+    var kar = kuponKari(k);
+    var ky = document.createElement("b"); ky.className = "kayit-kar";
+    if (kar !== null) { ky.textContent = (kar > 0 ? "+" : "") + paraYaz(kar); ky.className += kar > 0 ? " kasa-art" : " kasa-eks"; }
+    else if (k.bahis > 0) ky.textContent = "Sonuç bekleniyor";
+    bh.appendChild(ky); kart.appendChild(bh);
     izgara.appendChild(kart);
   });
   alan.appendChild(izgara);
