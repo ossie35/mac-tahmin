@@ -433,7 +433,8 @@
      "zaman": "2026-12-20T18:30:00+01:00",
      "tahmin": "MS 1",
      "yuzde": 54,
-     "sonuc": null
+     "sonuc": true,
+     "skor": "2-0"
     },
     {
      "id": 565893,
