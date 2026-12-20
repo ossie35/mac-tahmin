@@ -337,7 +337,8 @@
      "zaman": "2026-12-20T15:00:00+01:00",
      "tahmin": "MS 1",
      "yuzde": 73,
-     "sonuc": null
+     "sonuc": true,
+     "skor": "4-0"
     },
     {
      "id": 1401888215,
@@ -398,7 +399,8 @@
      "zaman": "2026-12-20T15:30:00+01:00",
      "tahmin": "1,5 Üst",
      "yuzde": 82,
-     "sonuc": null
+     "sonuc": true,
+     "skor": "2-1"
     }
    ]
   },
@@ -585,7 +587,8 @@
      "zaman": "2026-12-20T15:00:00+01:00",
      "tahmin": "1,5 Üst",
      "yuzde": 73,
-     "sonuc": null
+     "sonuc": true,
+     "skor": "2-2"
     },
     {
      "id": 564794,
