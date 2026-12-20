@@ -444,7 +444,8 @@
      "zaman": "2026-12-20T19:30:00+01:00",
      "tahmin": "KG Var",
      "yuzde": 62,
-     "sonuc": null
+     "sonuc": true,
+     "skor": "2-1"
     }
    ]
   },
