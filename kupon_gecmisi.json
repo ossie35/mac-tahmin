@@ -1,5 +1,5 @@
 {
- "parti": 3,
+ "parti": 4,
  "kuponlar": [
   {
    "parti": 1,
@@ -508,7 +508,8 @@
      "zaman": "2026-12-26T16:00:00+01:00",
      "tahmin": "MS 1",
      "yuzde": 51,
-     "sonuc": null
+     "sonuc": false,
+     "skor": "0-2"
     },
     {
      "id": 560708,
@@ -518,7 +519,8 @@
      "zaman": "2026-12-26T16:00:00+01:00",
      "tahmin": "1,5 Üst",
      "yuzde": 77,
-     "sonuc": null
+     "sonuc": true,
+     "skor": "0-4"
     },
     {
      "id": 560709,
@@ -528,7 +530,8 @@
      "zaman": "2026-12-26T16:00:00+01:00",
      "tahmin": "KG Var",
      "yuzde": 56,
-     "sonuc": null
+     "sonuc": false,
+     "skor": "1-0"
     }
    ]
   },
@@ -613,6 +616,162 @@
      "yuzde": 46,
      "sonuc": true,
      "skor": "0-2"
+    }
+   ]
+  },
+  {
+   "parti": 4,
+   "grup": "Genel",
+   "no": 1,
+   "olusturma": "2026-12-26T18:01+01:00",
+   "toplam": 34.5,
+   "bacaklar": [
+    {
+     "id": 560706,
+     "lig": "Premier Lig",
+     "ev": "Coventry City",
+     "dep": "Chelsea",
+     "zaman": "2026-12-27T15:00:00+01:00",
+     "tahmin": "1,5 Üst",
+     "yuzde": 82,
+     "sonuc": null
+    },
+    {
+     "id": 560703,
+     "lig": "Premier Lig",
+     "ev": "Man United",
+     "dep": "Nottingham",
+     "zaman": "2026-12-27T17:30:00+01:00",
+     "tahmin": "KG Var",
+     "yuzde": 61,
+     "sonuc": null
+    },
+    {
+     "id": 560704,
+     "lig": "Premier Lig",
+     "ev": "Crystal Palace",
+     "dep": "Arsenal",
+     "zaman": "2026-12-27T20:00:00+01:00",
+     "tahmin": "MS 2",
+     "yuzde": 69,
+     "sonuc": null
+    }
+   ]
+  },
+  {
+   "parti": 4,
+   "grup": "Genel",
+   "no": 2,
+   "olusturma": "2026-12-26T18:01+01:00",
+   "toplam": 32.0,
+   "bacaklar": [
+    {
+     "id": 564807,
+     "lig": "La Liga",
+     "ev": "Rayo Vallecano",
+     "dep": "Atleti",
+     "zaman": "2027-01-02T14:00:00+01:00",
+     "tahmin": "MS 2",
+     "yuzde": 55,
+     "sonuc": null
+    },
+    {
+     "id": 558478,
+     "lig": "Serie A",
+     "ev": "Fiorentina",
+     "dep": "Lazio",
+     "zaman": "2027-01-02T15:00:00+01:00",
+     "tahmin": "1,5 Üst",
+     "yuzde": 82,
+     "sonuc": null
+    },
+    {
+     "id": 558471,
+     "lig": "Serie A",
+     "ev": "Roma",
+     "dep": "Frosinone",
+     "zaman": "2027-01-02T18:00:00+01:00",
+     "tahmin": "KG Var",
+     "yuzde": 71,
+     "sonuc": null
+    }
+   ]
+  },
+  {
+   "parti": 4,
+   "grup": "Genel",
+   "no": 3,
+   "olusturma": "2026-12-26T18:01+01:00",
+   "toplam": 24.9,
+   "bacaklar": [
+    {
+     "id": 560716,
+     "lig": "Premier Lig",
+     "ev": "Hull City",
+     "dep": "Leeds United",
+     "zaman": "2026-12-29T20:30:00+01:00",
+     "tahmin": "MS 2",
+     "yuzde": 54,
+     "sonuc": null
+    },
+    {
+     "id": 560719,
+     "lig": "Premier Lig",
+     "ev": "Tottenham",
+     "dep": "Brighton Hove",
+     "zaman": "2026-12-29T20:30:00+01:00",
+     "tahmin": "KG Var",
+     "yuzde": 57,
+     "sonuc": null
+    },
+    {
+     "id": 560720,
+     "lig": "Premier Lig",
+     "ev": "Everton",
+     "dep": "Man City",
+     "zaman": "2026-12-29T21:15:00+01:00",
+     "tahmin": "1,5 Üst",
+     "yuzde": 81,
+     "sonuc": null
+    }
+   ]
+  },
+  {
+   "parti": 4,
+   "grup": "Genel",
+   "no": 4,
+   "olusturma": "2026-12-26T18:01+01:00",
+   "toplam": 17.0,
+   "bacaklar": [
+    {
+     "id": 558473,
+     "lig": "Serie A",
+     "ev": "Cagliari",
+     "dep": "Genoa",
+     "zaman": "2027-01-02T12:30:00+01:00",
+     "tahmin": "KG Yok",
+     "yuzde": 56,
+     "sonuc": null
+    },
+    {
+     "id": 558474,
+     "lig": "Serie A",
+     "ev": "Torino",
+     "dep": "Venezia FC",
+     "zaman": "2027-01-02T15:00:00+01:00",
+     "tahmin": "MS 1",
+     "yuzde": 41,
+     "sonuc": null
+    },
+    {
+     "id": 564800,
+     "lig": "La Liga",
+     "ev": "Levante",
+     "dep": "Valencia",
+     "zaman": "2027-01-02T16:15:00+01:00",
+     "tahmin": "1,5 Üst",
+     "yuzde": 74,
+     "sonuc": null
     }
    ]
   }
