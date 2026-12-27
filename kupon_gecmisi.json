@@ -645,7 +645,8 @@
      "zaman": "2026-12-27T17:30:00+01:00",
      "tahmin": "KG Var",
      "yuzde": 61,
-     "sonuc": null
+     "sonuc": false,
+     "skor": "2-0"
     },
     {
      "id": 560704,
