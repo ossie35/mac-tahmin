@@ -737,7 +737,8 @@
      "zaman": "2026-12-29T21:15:00+01:00",
      "tahmin": "1,5 Üst",
      "yuzde": 81,
-     "sonuc": null
+     "sonuc": false,
+     "skor": "0-0"
     }
    ]
   },
