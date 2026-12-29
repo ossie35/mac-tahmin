@@ -715,7 +715,8 @@
      "zaman": "2026-12-29T20:30:00+01:00",
      "tahmin": "MS 2",
      "yuzde": 54,
-     "sonuc": null
+     "sonuc": true,
+     "skor": "0-5"
     },
     {
      "id": 560719,
@@ -725,7 +726,8 @@
      "zaman": "2026-12-29T20:30:00+01:00",
      "tahmin": "KG Var",
      "yuzde": 57,
-     "sonuc": null
+     "sonuc": true,
+     "skor": "1-1"
     },
     {
      "id": 560720,
